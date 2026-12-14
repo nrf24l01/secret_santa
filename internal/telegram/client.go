@@ -152,6 +152,41 @@ func (c *Client) AnswerCallback(ctx context.Context, callbackID, text string) er
 	return nil
 }
 
+// CommandScopeSet is one command scope with its commands.
+type CommandScopeSet struct {
+	Scope    string
+	Commands []BotCommand
+}
+
+// BotCommand is one published command.
+type BotCommand struct {
+	Command     string
+	Description string
+}
+
+// SetCommandSets publishes all command scopes.
+func (c *Client) SetCommandSets(ctx context.Context, sets []CommandScopeSet) error {
+	for _, s := range sets {
+		var scope models.BotCommandScope
+		switch s.Scope {
+		case "all_private_admins":
+			scope = &models.BotCommandScopeAllChatAdministrators{}
+		case "all_private_super_admins":
+			scope = &models.BotCommandScopeAllPrivateChats{}
+		default:
+			scope = &models.BotCommandScopeDefault{}
+		}
+		cmds := make([]models.BotCommand, 0, len(s.Commands))
+		for _, cmd := range s.Commands {
+			cmds = append(cmds, models.BotCommand{Command: cmd.Command, Description: cmd.Description})
+		}
+		if _, err := c.api.SetMyCommands(ctx, &bot.SetMyCommandsParams{Scope: scope, Commands: cmds}); err != nil {
+			return fmt.Errorf("telegram: set commands: %w", err)
+		}
+	}
+	return nil
+}
+
 // SetCommands publishes command descriptions for a scope.
 func (c *Client) SetCommands(ctx context.Context, scope models.BotCommandScope, cmds []models.BotCommand) error {
 	_, err := c.api.SetMyCommands(ctx, &bot.SetMyCommandsParams{

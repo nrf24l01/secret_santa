@@ -158,6 +158,39 @@ func (s *Service) CancelGame(ctx context.Context, gameID int64) error {
 	return nil
 }
 
+// FinishGame transitions an active game to FINISHED and cancels pending
+// scheduled events (they can no longer fire a terminal transition).
+func (s *Service) FinishGame(ctx context.Context, actorID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var gameID int64
+	var status string
+	if err := tx.QueryRowContext(ctx, `SELECT id, status FROM games WHERE status IN ('DRAFT','REGISTRATION','WAITING','ACTIVE') LIMIT 1`).Scan(&gameID, &status); err != nil {
+		return fmt.Errorf("gift: no current game")
+	}
+	if domain.GameStatus(status) != domain.StatusActive {
+		return fmt.Errorf("gift: only an active game can be finished")
+	}
+	now := s.clk.Now().UnixMilli()
+	if _, err := tx.ExecContext(ctx, `UPDATE games SET status=?, finished_at=?, updated_at=? WHERE id=?`, domain.StatusFinished, now, now, gameID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE scheduled_events SET status='CANCELLED', processed_at=? WHERE game_id=? AND status='PENDING'`, now, gameID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_telegram_id, game_id, action, metadata, created_at) VALUES (?, ?, 'game.finished', '{}', ?)`, actorID, gameID, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", gameID), slog.String("to", string(domain.StatusFinished)))
+	return nil
+}
+
 // repository is the transaction boundary used by the service.
 type repository interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row

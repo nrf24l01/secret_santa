@@ -84,6 +84,14 @@ func registryFixtures() map[string][]any {
 		"superadmin.feasible":     {struct{}{}},
 		"superadmin.infeasible":   {struct{}{}},
 		"superadmin.search_limit": {struct{}{}},
+		"util.date": {
+			DateDTO{},
+			DateDTO{Ts: 1000000, Tz: "UTC"},
+		},
+		"admin.broadcast": {
+			BroadcastDTO{},
+			BroadcastDTO{Text: "Встреча."},
+		},
 		"admin.draw_result": {
 			DrawStatsDTO{},
 			DrawStatsDTO{Count: 24, Wishes: 18, Queued: 24},

@@ -162,6 +162,17 @@ type AdminParticipantDTO struct {
 	Count    int
 }
 
+// BroadcastDTO is the announcement payload.
+type BroadcastDTO struct {
+	Text string
+}
+
+// DateDTO is the payload for the date utility template.
+type DateDTO struct {
+	Ts int64
+	Tz string
+}
+
 // DrawStatsDTO is the admin draw summary.
 type DrawStatsDTO struct {
 	Count  int

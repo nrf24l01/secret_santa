@@ -1,0 +1,454 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"santa/internal/clock"
+	"santa/internal/db"
+	"santa/internal/domain"
+	"santa/internal/logx"
+	"santa/internal/messages"
+	"santa/internal/repository"
+	"santa/internal/service/chat"
+	"santa/internal/service/draw"
+	"santa/internal/service/game"
+	"santa/internal/service/gift"
+	"santa/internal/service/registration"
+	"santa/internal/service/rules"
+	"santa/internal/service/wishlist"
+	"santa/internal/session"
+	"santa/internal/telegram"
+)
+
+// Envelope is the handler-level view of an update.
+type Envelope = telegram.Envelope
+
+// User is the trusted identity view.
+type User = telegram.User
+
+// timeNow/timeVal aliases for deadline parsing.
+type timeNow = time.Time
+type timeVal = time.Time
+
+// Hub wires transport envelopes to services and renders responses.
+type Hub struct {
+	db       *db.DB
+	clk      clock.Clock
+	sender   Sender
+	sessions *session.Store
+	bundle   *messages.Atomic
+	tplDir   string
+
+	gameSvc  *game.Service
+	regSvc   *registration.Service
+	wishSvc  *wishlist.Service
+	chatSvc  *chat.Service
+	drawSvc  *draw.Service
+	rulesSvc *rules.Service
+	giftSvc  *gift.Service
+
+	ordinaryAdmins []int64
+	superAdmins    []int64
+	log            *slog.Logger
+}
+
+// Sender is the outbound message sink.
+type Sender interface {
+	SendMessage(ctx context.Context, chatID int64, html string, kb telegram.InlineKeyboard) (int64, error)
+	AnswerCallback(ctx context.Context, callbackID, text string) error
+}
+
+// NewHub builds the handler hub.
+func NewHub(d *db.DB, clk clock.Clock, sender Sender, admins, superAdmins []int64, log *slog.Logger) *Hub {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	tplDir := templatesDir()
+	bundle, err := messages.Load(tplDir)
+	if err != nil {
+		log.Error("templates.loaded", slog.String("error_kind", logx2(err)))
+		bundle = nil
+	}
+	at := messages.NewAtomic()
+	if bundle != nil {
+		at.Swap(bundle)
+	}
+	h := &Hub{
+		db: d, clk: clk, sender: sender, tplDir: tplDir,
+		sessions:       session.NewStore(d.DB, clk),
+		bundle:         at,
+		ordinaryAdmins: admins,
+		superAdmins:    superAdmins,
+		log:            log,
+	}
+	if bundle != nil {
+		bundlePtr = bundle
+	}
+	h.gameSvc = game.NewService(d, clk, log)
+	h.regSvc = registration.NewService(d.DB, clk, adminUnion(admins, superAdmins), log)
+	h.wishSvc = wishlist.NewService(d.DB, clk, log)
+	h.chatSvc = chat.NewService(d.DB, clk, log)
+	h.drawSvc = draw.NewService(d.DB, clk, draw.CryptoRand{}, adminUnion(admins, superAdmins), log)
+	h.rulesSvc = rules.NewService(d.DB, clk, log)
+	h.giftSvc = gift.NewService(d.DB, clk, log)
+	return h
+}
+
+func logx2(err error) string { return fmt.Sprint(err) }
+
+func adminUnion(admins, superAdmins []int64) []int64 {
+	seen := map[int64]bool{}
+	var out []int64
+	for _, id := range admins {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, id := range superAdmins {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// templatesDir resolves the template directory (fixed paths, env override).
+func templatesDir() string {
+	if v := envOr("SANTA_TEMPLATES", ""); v != "" {
+		return v
+	}
+	if pathExists("/app/templates/manifest.yaml") {
+		return "/app/templates"
+	}
+	for _, c := range []string{"templates", "../../templates", "../../../templates"} {
+		if pathExists(c + "/manifest.yaml") {
+			return c
+		}
+	}
+	return "templates"
+}
+
+func envOr(key, def string) string {
+	if v := envGet(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func isSuperAdmin(h *Hub, id int64) bool {
+	for _, v := range h.superAdmins {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
+func isAdmin(h *Hub, id int64) bool {
+	for _, v := range h.ordinaryAdmins {
+		if v == id {
+			return true
+		}
+	}
+	return isSuperAdmin(h, id)
+}
+
+func replyKeyboard(b *messages.Bundle, keys ...string) telegram.InlineKeyboard {
+	var row []telegram.Button
+	for _, k := range keys {
+		row = append(row, telegram.Button{Text: b.Button(k), Data: "btn:" + k})
+	}
+	return telegram.InlineKeyboard{row}
+}
+
+func itoa(v int64) string { return fmt.Sprint(v) }
+
+// Render sends rendered HTML to a chat.
+func (h *Hub) Render(ctx context.Context, chatID int64, templateID string, data any, kb telegram.InlineKeyboard) error {
+	b := h.bundle.Get()
+	if b == nil {
+		return fmt.Errorf("templates not loaded")
+	}
+	html, err := b.Render(templateID, data)
+	if err != nil {
+		return err
+	}
+	_, err = h.sender.SendMessage(ctx, chatID, html, kb)
+	return err
+}
+
+// RenderText sends pre-rendered HTML (composed by trusted code paths).
+func (h *Hub) RenderText(ctx context.Context, chatID int64, html string, kb telegram.InlineKeyboard) error {
+	_, err := h.sender.SendMessage(ctx, chatID, html, kb)
+	return err
+}
+
+// answerCallback acknowledges a callback query promptly.
+func (h *Hub) answerCallback(ctx context.Context, env Envelope) {
+	if env.Type == "callback" && env.CallbackID != "" {
+		_ = h.sender.AnswerCallback(ctx, env.CallbackID, "")
+	}
+}
+
+// HandleEnvelopeTx processes an envelope within a caller-owned transaction
+// (used by the router, which owns the dedup transaction).
+func (h *Hub) HandleEnvelopeTx(ctx context.Context, tx repository.DBTX, env Envelope) error {
+	h.answerCallback(ctx, env)
+	userID, err := ensureUser(ctx, tx, env.From)
+	if err != nil {
+		return err
+	}
+	if err := h.dispatch(ctx, tx, env, userID); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Bundle exposes the current template bundle (for the outbox renderer).
+func (h *Hub) Bundle() *messages.Bundle { return h.bundle.Get() }
+
+// RenderPayload renders a stored payload snapshot via the trusted bundle.
+func (h *Hub) RenderPayload(templateID string, payload json.RawMessage) (string, error) {
+	b := h.bundle.Get()
+	if b == nil {
+		return "", fmt.Errorf("templates not loaded")
+	}
+	data, err := decodePayload(templateID, payload)
+	if err != nil {
+		return "", err
+	}
+	return b.Render(templateID, data)
+}
+
+// Scheduler exposes the deadline scheduler loop.
+func (h *Hub) Scheduler() *schedulerLoop {
+	return &schedulerLoop{svc: h.gameSvc, log: h.log}
+}
+
+// schedulerLoop drives scheduled events.
+type schedulerLoop struct {
+	svc *game.Service
+	log *slog.Logger
+}
+
+// Run processes due events every 30 seconds until ctx is cancelled.
+func (s *schedulerLoop) Run(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		if err := s.svc.ProcessDueEvents(ctx); err != nil && ctx.Err() == nil {
+			s.log.Warn("scheduler.event.failed", slog.String("error_kind", logx.SafeErr(err)))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// CommandSets builds the Telegram command sets from template descriptions.
+func (h *Hub) CommandSets() []commandSet {
+	b := h.bundle.Get()
+	if b == nil {
+		return nil
+	}
+	var userCmds []telegramCmd
+	for _, id := range []string{"start", "join", "leave", "wish", "my_wish", "recipient", "ask", "santa", "chats", "status", "ready", "cancel", "help"} {
+		userCmds = append(userCmds, telegramCmd{Command: id, Description: b.CmdDescription(id)})
+	}
+	var adminCmds []telegramCmd
+	for _, id := range []string{"admin", "create_game", "settings", "open_registration", "close_registration", "extend_registration", "users", "kick", "stats", "start_game", "broadcast", "retry_notifications", "reload_templates", "finish_game", "cancel_game"} {
+		adminCmds = append(adminCmds, telegramCmd{Command: id, Description: b.CmdDescription(id)})
+	}
+	var superCmds []telegramCmd
+	for _, id := range []string{"superadmin", "assignment_rules", "check_assignment_rules"} {
+		superCmds = append(superCmds, telegramCmd{Command: id, Description: b.CmdDescription(id)})
+	}
+	return []commandSet{
+		{Scope: scopeDefault, Commands: userCmds},
+		{Scope: scopeAllPrivateAdmins, Commands: adminCmds},
+		{Scope: scopeAllPrivateSuperAdmins, Commands: superCmds},
+	}
+}
+
+// dispatch now takes the resolved user ID.
+func (h *Hub) HandleEnvelope(ctx context.Context, env Envelope) error {
+	h.answerCallback(ctx, env)
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	userID, err := ensureUser(ctx, tx, env.From)
+	if err != nil {
+		return err
+	}
+	if err := h.dispatch(ctx, tx, env, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (h *Hub) dispatch(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
+	if env.Type == "" {
+		return nil
+	}
+	// Commands first (spec section 14).
+	if env.Type == "message" && strings.HasPrefix(env.Text, "/") {
+		return h.command(ctx, tx, env, userID)
+	}
+	if env.Type == "callback" {
+		return h.callback(ctx, tx, env, userID)
+	}
+	// Free text goes to an active input session, if any.
+	return h.freeText(ctx, tx, env, userID)
+}
+
+func ensureUser(ctx context.Context, tx repository.DBTX, u User) (int64, error) {
+	var id int64
+	err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE telegram_id=?`, u.ID).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	now := time.Now().UnixMilli()
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO users (telegram_id, username, display_name, created_at, updated_at)
+		VALUES (?, NULLIF(?,''), ?, ?, ?)
+		ON CONFLICT (telegram_id) DO UPDATE SET display_name=excluded.display_name, updated_at=excluded.updated_at`,
+		u.ID, u.Username, u.DisplayName, now, now)
+	if err != nil {
+		return 0, err
+	}
+	id, _ = res.LastInsertId()
+	return id, nil
+}
+
+// command dispatches slash commands.
+func (h *Hub) command(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
+	cmd := strings.Fields(env.Text)[0]
+	cmd = strings.TrimSuffix(cmd, "@me")
+	switch cmd {
+	case "/start":
+		_ = session.ClearTxf(ctx, tx, userID)
+		return h.showMenu(ctx, tx, env, userID)
+	case "/cancel":
+		_ = session.ClearTxf(ctx, tx, userID)
+		return h.showMenu(ctx, tx, env, userID)
+	case "/join":
+		return h.join(ctx, tx, env, userID)
+	case "/leave":
+		return h.withdraw(ctx, tx, env, userID)
+	case "/wish":
+		return h.startWishEdit(ctx, tx, env, userID)
+	case "/my_wish":
+		return h.showOwnWishes(ctx, tx, env, userID)
+	case "/recipient":
+		return h.showRecipient(ctx, tx, env, userID)
+	case "/ask":
+		return h.startChatCompose(ctx, tx, env, userID, false)
+	case "/santa":
+		return h.startChatCompose(ctx, tx, env, userID, true)
+	case "/chats":
+		return h.showHistory(ctx, tx, env, userID)
+	case "/status":
+		return h.showStatus(ctx, tx, env, userID)
+	case "/ready":
+		return h.toggleReady(ctx, tx, env, userID)
+	case "/help":
+		return h.showHelp(ctx, tx, env)
+	case "/admin", "/create_game", "/settings", "/open_registration", "/close_registration",
+		"/extend_registration", "/users", "/kick", "/stats", "/start_game", "/broadcast",
+		"/retry_notifications", "/reload_templates", "/finish_game", "/cancel_game":
+		if !isAdmin(h, env.From.ID) {
+			return nil
+		}
+		return h.adminCommand(ctx, tx, env, userID, cmd)
+	case "/superadmin", "/assignment_rules", "/check_assignment_rules":
+		if !isSuperAdmin(h, env.From.ID) {
+			return nil // silently denied for non-super-admins
+		}
+		return h.superAdminCommand(ctx, tx, env, userID, cmd)
+	}
+	return nil
+}
+
+var syncOnce sync.Once
+
+func (h *Hub) showMenu(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
+	g, err := h.currentGame(ctx, tx)
+	if err != nil {
+		// No current game: show the most recent finished/cancelled game view.
+		return h.showTerminal(ctx, tx, env, userID)
+	}
+	b := h.bundle.Get()
+	switch g.Status {
+	case domain.StatusDraft:
+		return h.Render(ctx, env.ChatID, "user.no_game", messages.NoGameDTO{}, nil)
+	case domain.StatusRegistration:
+		p, found := h.participant(ctx, tx, userID, g.ID)
+		if found && p.status == domain.PartRegistered {
+			return h.Render(ctx, env.ChatID, "user.menu", userMenuDTO(h, g, p), replyKeyboard(b, "my_wishes", "edit_wishes", "rules", "withdraw"))
+		}
+		if found && p.status == domain.PartExcluded {
+			return h.Render(ctx, env.ChatID, "registration.closed", nil, nil)
+		}
+		if g.RegistrationDeadline != 0 && h.clk.Now().UnixMilli() >= g.RegistrationDeadline {
+			return h.Render(ctx, env.ChatID, "game.closed", messages.GameClosedDTO{Title: g.Title}, nil)
+		}
+		inv := messages.InvitationDTO{
+			Title: g.Title, RegistrationDeadline: g.RegistrationDeadline,
+			GiftDeadline: g.GiftDeadline, Budget: g.Budget, Timezone: g.Timezone,
+		}
+		return h.Render(ctx, env.ChatID, "registration.invitation", inv, replyKeyboard(b, "join", "decline"))
+	case domain.StatusWaiting:
+		p, found := h.participant(ctx, tx, userID, g.ID)
+		if found && p.status == domain.PartRegistered {
+			return h.Render(ctx, env.ChatID, "game.waiting", messages.WaitingDTO{Title: g.Title}, replyKeyboard(b, "my_wishes", "edit_wishes", "rules"))
+		}
+		return h.Render(ctx, env.ChatID, "game.closed", messages.GameClosedDTO{Title: g.Title}, nil)
+	case domain.StatusActive:
+		p, found := h.participant(ctx, tx, userID, g.ID)
+		if !found || p.status != domain.PartRegistered {
+			return h.Render(ctx, env.ChatID, "game.waiting", messages.WaitingDTO{Title: g.Title}, nil)
+		}
+		return h.Render(ctx, env.ChatID, "user.menu", userMenuDTO(h, g, p), activeKeyboard(b))
+	default:
+		// FINISHED/CANCELLED: read-only view of the most recent game.
+		return h.showTerminal(ctx, tx, env, userID)
+	}
+}
+
+func userMenuDTO(h *Hub, g domain.Game, p participant) messages.UserMenuDTO {
+	dto := messages.UserMenuDTO{
+		Title: g.Title, GiftDeadline: g.GiftDeadline, Budget: g.Budget,
+		Timezone: g.Timezone, GiftReady: p.giftReady,
+	}
+	if p.recipientID != 0 {
+		dto.HasRecipient = true
+		dto.RecipientName = p.recipientName
+		dto.RecipientUsername = p.recipientUsername
+	}
+	return dto
+}
+
+func activeKeyboard(b *messages.Bundle) telegram.InlineKeyboard {
+	return telegram.InlineKeyboard{
+		{telegram.Button{Text: b.Button("recipient_wishes"), Data: "wish:recipient"}},
+		{telegram.Button{Text: b.Button("chat_recipient"), Data: "chat:to_recipient"},
+			telegram.Button{Text: b.Button("chat_santa"), Data: "chat:to_santa"}},
+		{telegram.Button{Text: b.Button("chat_history"), Data: "chat:history"}},
+		{telegram.Button{Text: b.Button("my_wishes"), Data: "btn:my_wishes"},
+			telegram.Button{Text: b.Button("edit_wishes"), Data: "wish:edit"}},
+		{telegram.Button{Text: b.Button("gift_ready"), Data: "gift:ready"}},
+		{telegram.Button{Text: b.Button("rules"), Data: "btn:rules"}},
+	}
+}

@@ -86,6 +86,11 @@ func (s *Store) Get(ctx context.Context, userID int64) (Session, error) {
 	return s.get(ctx, userID, 0)
 }
 
+// GetTx returns the active session read through the caller's transaction.
+func (s *Store) GetTx(ctx context.Context, q DBTX, userID int64) (Session, error) {
+	return s.getOn(ctx, q, userID, 0)
+}
+
 // GetScoped returns the active session scoped to a game; a session of
 // another game is rejected.
 func (s *Store) GetScoped(ctx context.Context, userID, gameID int64) (Session, error) {
@@ -93,7 +98,11 @@ func (s *Store) GetScoped(ctx context.Context, userID, gameID int64) (Session, e
 }
 
 func (s *Store) get(ctx context.Context, userID, gameID int64) (Session, error) {
-	row := s.db.QueryRowContext(ctx,
+	return s.getOn(ctx, s.db, userID, gameID)
+}
+
+func (s *Store) getOn(ctx context.Context, q DBTX, userID, gameID int64) (Session, error) {
+	row := q.QueryRowContext(ctx,
 		`SELECT game_id, state, payload, expires_at FROM user_sessions WHERE user_id = ?`, userID)
 	var sess Session
 	var state string
@@ -108,7 +117,7 @@ func (s *Store) get(ctx context.Context, userID, gameID int64) (Session, error) 
 		sess.GameID = *game
 	}
 	if sess.ExpiresAt <= s.clk.Now().UnixMilli() {
-		_ = s.Clear(ctx, userID)
+		_, _ = q.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id = ?`, userID)
 		return Session{}, ErrNoSession
 	}
 	if gameID != 0 && sess.GameID != gameID {
@@ -122,5 +131,31 @@ func (s *Store) get(ctx context.Context, userID, gameID int64) (Session, error) 
 // Clear removes the session for a user.
 func (s *Store) Clear(ctx context.Context, userID int64) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id = ?`, userID)
+	return err
+}
+
+// ClearTxf removes the session on a caller-provided transaction handle.
+func ClearTxf(ctx context.Context, q DBTX, userID int64) error {
+	_, err := q.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id = ?`, userID)
+	return err
+}
+
+// DBTX is the shared transaction boundary.
+type DBTX interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// SetTxf stores a session on a caller-provided transaction handle.
+func (s *Store) SetTxf(ctx context.Context, q DBTX, userID int64, state State, payload string, gameID int64) error {
+	now := s.clk.Now().UnixMilli()
+	exp := s.clk.Now().Add(ttl).UnixMilli()
+	_, err := q.ExecContext(ctx, `
+		INSERT INTO user_sessions (user_id, game_id, state, payload, expires_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (user_id) DO UPDATE SET game_id=excluded.game_id, state=excluded.state,
+			payload=excluded.payload, expires_at=excluded.expires_at, updated_at=excluded.updated_at`,
+		userID, gameID, string(state), payload, exp, now)
 	return err
 }

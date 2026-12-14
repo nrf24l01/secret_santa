@@ -73,8 +73,10 @@ templates:
   wishlist.removed: ru/wishlist/removed.tmpl
   wishlist.resync: ru/wishlist/resync.tmpl
   chat.compose: ru/chat/compose.tmpl
+  util.date: ru/util/date.tmpl
   admin.participant_joined: ru/admin/participant_joined.tmpl
   admin.draw_result: ru/admin/draw_result.tmpl
+  admin.broadcast: ru/admin/broadcast.tmpl
   admin.participant_rejoined: ru/admin/participant_rejoined.tmpl
   admin.participant_left: ru/admin/participant_left.tmpl
   chat.incoming_from_santa: ru/chat/incoming_from_santa.tmpl

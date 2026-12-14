@@ -472,9 +472,6 @@ func (s *Solver) search(n int) ([]int, Result) {
 		return nil, ResultSearchLimit
 	}
 	return nil, ResultInfeasible
-	// Budget not exhausted and no cancellation: the search space was
-	// exhausted completely → proven infeasible.
-	return nil, ResultInfeasible
 }
 
 // prune checks a necessary condition before extending the path with v:
