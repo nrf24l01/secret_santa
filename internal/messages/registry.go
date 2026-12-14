@@ -91,5 +91,26 @@ func registryFixtures() map[string][]any {
 			RulesChangedDTO{},
 			RulesChangedDTO{Title: "Тайный Санта", Budget: "1500 ₽", Rules: "Правила", Timezone: "UTC"},
 		},
+		"game.deadline_changed": {
+			DeadlineChangedDTO{},
+			DeadlineChangedDTO{OldDeadline: 1000000, NewDeadline: 2000000, Timezone: "UTC"},
+		},
+		"reminders.registration": {
+			RegistrationReminderDTO{},
+			RegistrationReminderDTO{Deadline: 1000000, Timezone: "UTC"},
+		},
+		"reminders.gift_deadline": {
+			GiftReminderDTO{},
+			GiftReminderDTO{RecipientName: "Александр", Deadline: 1000000, Timezone: "UTC"},
+		},
+		"game.closed": {
+			GameClosedDTO{Title: "Тайный Санта"},
+		},
+		"game.finished_notice": {
+			GameFinishedDTO{Title: "Тайный Санта"},
+		},
+		"game.cancelled_notice": {
+			GameCancelledDTO{Title: "Тайный Санта"},
+		},
 	}
 }

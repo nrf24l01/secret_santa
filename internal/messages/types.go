@@ -124,3 +124,38 @@ type RulesChangedDTO struct {
 	Rules    string
 	Timezone string
 }
+
+// DeadlineChangedDTO shows old and new deadlines.
+type DeadlineChangedDTO struct {
+	OldDeadline int64
+	NewDeadline int64
+	Timezone    string
+}
+
+// RegistrationReminderDTO reminds to register.
+type RegistrationReminderDTO struct {
+	Deadline int64
+	Timezone string
+}
+
+// GiftReminderDTO reminds about the gift.
+type GiftReminderDTO struct {
+	RecipientName string
+	Deadline      int64
+	Timezone      string
+}
+
+// GameClosedDTO announces registration closure.
+type GameClosedDTO struct {
+	Title string
+}
+
+// GameFinishedDTO announces game completion.
+type GameFinishedDTO struct {
+	Title string
+}
+
+// GameCancelledDTO announces cancellation.
+type GameCancelledDTO struct {
+	Title string
+}

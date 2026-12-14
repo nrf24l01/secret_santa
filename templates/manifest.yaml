@@ -61,6 +61,12 @@ templates:
   game.finished: ru/game/finished.tmpl
   game.assignment: ru/game/assignment.tmpl
   game.rules_changed: ru/game/rules_changed.tmpl
+  game.deadline_changed: ru/game/deadline_changed.tmpl
+  game.closed: ru/game/closed.tmpl
+  game.finished_notice: ru/game/finished_notice.tmpl
+  game.cancelled_notice: ru/game/cancelled_notice.tmpl
+  reminders.registration: ru/reminders/registration.tmpl
+  reminders.gift_deadline: ru/reminders/gift_deadline.tmpl
   wishlist.current: ru/wishlist/current.tmpl
   wishlist.changed: ru/wishlist/changed.tmpl
   wishlist.added: ru/wishlist/added.tmpl
