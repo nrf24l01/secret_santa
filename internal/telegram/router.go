@@ -10,14 +10,11 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"santa/internal/logx"
+	"santa/internal/repository"
 )
 
 // DBTX is the transaction boundary handlers and services run inside.
-type DBTX interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
+type DBTX = repository.DBTX
 
 // User is the trusted identity from an update.
 type User struct {

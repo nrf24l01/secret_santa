@@ -68,6 +68,16 @@ func registryFixtures() map[string][]any {
 		"wishlist.resync": {
 			WishlistResyncDTO{RecipientName: "Александр", Wishes: "Книга"},
 		},
+		"admin.participant_joined": {
+			AdminParticipantDTO{},
+			AdminParticipantDTO{Name: "Александр", Username: "alex", Count: 17},
+		},
+		"admin.participant_rejoined": {
+			AdminParticipantDTO{Name: "Александр", Count: 17},
+		},
+		"admin.participant_left": {
+			AdminParticipantDTO{Name: "Александр", Count: 16},
+		},
 		"chat.compose": {
 			ChatComposeDTO{RecipientName: "Александр"},
 			ChatComposeDTO{RecipientName: "Александр", ToSanta: true},

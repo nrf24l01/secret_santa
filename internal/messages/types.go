@@ -155,6 +155,13 @@ type GameFinishedDTO struct {
 	Title string
 }
 
+// AdminParticipantDTO is the admin notification about membership change.
+type AdminParticipantDTO struct {
+	Name     string
+	Username string
+	Count    int
+}
+
 // GameCancelledDTO announces cancellation.
 type GameCancelledDTO struct {
 	Title string
