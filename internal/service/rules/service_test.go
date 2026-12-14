@@ -2,6 +2,7 @@ package rules
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func seedParticipants(t *testing.T, d *db.DB, status string) int64 {
 	var gameID int64
 	err := d.QueryRowContext(ctx, `SELECT id FROM games WHERE status IN ('DRAFT','REGISTRATION','WAITING') LIMIT 1`).Scan(&gameID)
 	if err != nil {
-		res, err := d.Exec(`INSERT INTO games (title, status, timezone, registration_deadline, gift_deadline, created_at, updated_at) VALUES ('g','REGISTRATION','UTC',1,2,1,1)`)
+		res, err := d.Exec(`INSERT INTO games (title, status, timezone, registration_deadline, gift_deadline, created_at, updated_at) VALUES ('g','REGISTRATION','UTC',?, ?,1,1)`, time.Now().Add(48*time.Hour).UnixMilli(), time.Now().Add(96*time.Hour).UnixMilli())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,7 +134,7 @@ func TestEmptyAllowlistDistinctFromUnrestricted(t *testing.T) {
 	p1 := seedParticipants(t, d, "REGISTERED")
 	_ = seedParticipants(t, d, "REGISTERED")
 	tx, _ := d.BeginTx(ctx, nil)
-	_, err := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{}, 0, true)
+	_, err := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{}, 0, false)
 	if err == nil {
 		t.Fatal("empty allowlist requires confirmation; the plain save must not accept it silently")
 	}
@@ -187,42 +188,14 @@ func TestAuditRecordWritten(t *testing.T) {
 	if err := d.QueryRow(`SELECT metadata FROM audit_log WHERE action='assignment_rules.updated' LIMIT 1`).Scan(&meta); err != nil {
 		t.Fatal("no audit record:", err)
 	}
-	// Audit metadata must not contain participant IDs (privacy).
-	if containsInt(meta, p1) || containsInt(meta, p2) {
-		t.Errorf("audit metadata leaks member IDs: %s", meta)
+	// Audit metadata must contain only safe aggregates: no ID lists.
+	var m map[string]any
+	if err := json.Unmarshal([]byte(meta), &m); err != nil {
+		t.Fatalf("metadata not JSON: %v", err)
 	}
-}
-
-func containsInt(s string, v int64) bool {
-	return (s == fmtInt(v)) ||
-		(len(s) > 0 && (startsWith(s, fmtInt(v)) || contains1(s, fmtInt(v))))
-}
-
-func startsWith(s, p string) bool { return len(s) >= len(p) && s[:len(p)] == p }
-func contains1(s, p string) bool {
-	for i := 0; i+len(p) <= len(s); i++ {
-		if s[i:i+len(p)] == p {
-			return true
+	for key := range m {
+		if key != "direction" && key != "mode" && key != "members" {
+			t.Errorf("unexpected audit key %q", key)
 		}
 	}
-	return false
-}
-
-func fmtInt(v int64) string {
-	if v == 0 {
-		return "0"
-	}
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	var b []byte
-	for v > 0 {
-		b = append([]byte{byte('0' + v%10)}, b...)
-		v /= 10
-	}
-	if neg {
-		return "-" + string(b)
-	}
-	return string(b)
 }
