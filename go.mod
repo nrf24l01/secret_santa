@@ -3,6 +3,7 @@ module santa
 go 1.27.5
 
 require (
+	github.com/go-telegram/bot v1.32.0
 	github.com/pressly/goose/v3 v3.30.2
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
