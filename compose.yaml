@@ -1,0 +1,26 @@
+services:
+  santa:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - santa-data:/data
+      # Optional override of the bundled template set:
+      # - ./templates:/app/templates:ro
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    cpus: 1.0
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  santa-data:

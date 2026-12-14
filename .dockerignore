@@ -1,0 +1,8 @@
+.git
+.superpowers
+data
+config.yaml
+*.db
+*.db-wal
+*.db-shm
+bin/

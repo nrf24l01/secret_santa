@@ -1,0 +1,115 @@
+# Тайный Санта — Telegram Bot
+
+Secret Santa bot for Telegram: participants join, submit wishes, receive an
+anonymous assignment, and exchange anonymous messages with their recipient
+and their own Santa. Administrators run the whole event lifecycle from
+private chats; super-admins can additionally constrain the draw with
+directional allowlists.
+
+- UI language: Russian
+- Stack: Go, SQLite (pure Go driver), Telegram long polling, Docker Compose
+- One process, one SQLite database, no external infrastructure
+
+## Features
+
+- One global game at a time (`DRAFT → REGISTRATION → WAITING → ACTIVE → FINISHED`, `CANCELLED` from any non-terminal state).
+- Registration and gift deadlines configured in the bot (absolute `DD.MM.YYYY HH:MM` or relative `30m`, `12h`, `3d`, `7d`).
+- `/start_game` draw: single directed cycle, no self-assignments, no reciprocal pairs, minimum 3 participants.
+- Directional assignment allowlists (super-admin only): who a participant may give to and who may give to them. The draw obeys every restriction or refuses — no silent relaxation.
+- Optional versioned wishlists editable until the game ends; the giver receives full wishes initially and readable diffs afterwards.
+- Two independent anonymous channels per participant (own Santa, own recipient) with replies, history, rate limiting (10 messages / 60 s).
+- Gift readiness marking, deadline reminders, automatic finish/cancel at the gift deadline.
+- Durable persistence: sessions, scheduler, and delivery queue (transactional outbox) survive restarts; failed deliveries are retried with backoff and visible to admins.
+- All user-visible strings live in `templates/` (hot-reloadable with `/reload_templates`).
+
+## Configuration
+
+Copy the example and fill in your values:
+
+```bash
+cp config.example.yaml config.yaml
+```
+
+```yaml
+telegram:
+  token: "BOT_TOKEN"
+  api_url: "https://api.telegram.org"   # or a self-hosted Bot API server
+admins:        # ordinary administrators (Telegram user IDs)
+  - 123456789
+super_admins:  # super-admins; inherit all admin permissions
+  - 112233445
+```
+
+Only these keys exist. All game settings are managed through Telegram and
+stored in SQLite. The token is never logged.
+
+## Deployment
+
+```bash
+docker compose up -d --build
+docker compose logs -f santa
+```
+
+Requirements:
+
+- `config.yaml` next to `compose.yaml` (mounted read-only at `/app/config.yaml`).
+- Data is stored in the named volume `santa-data` at `/data/santa.db`.
+- Start a private chat with the bot (press Start) as every administrator —
+  Telegram does not allow bots to message users first.
+- One instance per token and database.
+
+To override the bundled Russian texts, mount your own directory:
+
+```yaml
+    volumes:
+      - ./templates:/app/templates:ro
+```
+
+Then run `/reload_templates` as an administrator (invalid files keep the
+previous set). No recompilation is needed.
+
+## Commands
+
+Participants: `/start`, `/join`, `/leave`, `/wish`, `/my_wish`, `/recipient`,
+`/ask`, `/santa`, `/chats`, `/status`, `/ready`, `/cancel`, `/help`.
+
+Administrators: `/admin`, `/create_game`, `/settings`, `/open_registration`,
+`/close_registration`, `/extend_registration`, `/users`, `/kick`, `/stats`,
+`/start_game`, `/broadcast`, `/retry_notifications`, `/reload_templates`,
+`/finish_game`, `/cancel_game`.
+
+Super-admins (in addition): `/superadmin`, `/assignment_rules`,
+`/check_assignment_rules`.
+
+## Backup and upgrade
+
+- Backup: stop the service (`docker compose stop santa`), copy
+  `/data/santa.db` together with `santa.db-wal`/`santa.db-shm` if present,
+  then start again. Do not copy only the main file while WAL is active.
+- Upgrade: `docker compose up -d --build` — migrations run automatically on
+  startup; completed games and history are retained.
+- **Privacy**: the database contains assignments, wishes, and anonymous
+  messages in plain text. The operator can read them; never share backups
+  publicly. Anonymity is against other participants, not against the server
+  operator.
+
+## Local development
+
+```bash
+go test ./...        # full test suite
+go test -race ./...
+go vet ./...
+go build ./cmd/bot
+```
+
+Environment overrides: `SANTA_CONFIG` (default `config.yaml`),
+`SANTA_TEMPLATES` (default `templates/`), `SANTA_DB` (default `data/santa.db`).
+
+## Limitations
+
+- The constrained solver (with allowlists) is randomized and bounded
+  (5 seconds / 1,000,000 expansions); it distinguishes proven infeasibility
+  from search-limit exhaustion but does not sample uniformly.
+- Telegram delivery is at-least-once; a crash between remote acceptance and
+  the local commit can duplicate a message.
+- Group chats are ignored; the bot works in private chats only.
