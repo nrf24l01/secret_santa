@@ -83,8 +83,8 @@ func fullManifest(t *testing.T, real map[string]string) string {
 
 func testTree(t *testing.T) string {
 	return fullManifest(t, map[string]string{
-		"user.no_game": "Сейчас игры нет.",
-		"game.assignment": "Ты даришь подарок: {{ escape .RecipientName }}{{ if .RecipientUsername }} (@{{ escape .RecipientUsername }}){{ end }}.\n\n{{ if .HasWishlist }}{{ escape .Wishlist }}{{ else }}Пожеланий пока нет.{{ end }}\n\nВручение до {{ date .GiftDeadline .Timezone }}.",
+		"user.no_game":             "Сейчас игры нет.",
+		"game.assignment":          "Ты даришь подарок: {{ escape .RecipientName }}{{ if .RecipientUsername }} (@{{ escape .RecipientUsername }}){{ end }}.\n\n{{ if .HasWishlist }}{{ escape .Wishlist }}{{ else }}Пожеланий пока нет.{{ end }}\n\nВручение до {{ date .GiftDeadline .Timezone }}.",
 		"chat.incoming_from_santa": "<b>Сообщение от Тайного Санты</b>\n\n{{ escape .Text }}",
 	})
 }

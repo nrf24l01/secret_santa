@@ -84,8 +84,8 @@ func registryFixtures() map[string][]any {
 			ChatHistoryDTO{},
 			ChatHistoryDTO{Messages: []ChatHistoryItem{{Direction: "to", Text: "Привет"}}, HasMore: true},
 		},
-		"chat.queued":  {ChatQueuedDTO{}},
-		"chat.sent":    {ChatSentDTO{}},
+		"chat.queued":          {ChatQueuedDTO{}},
+		"chat.sent":            {ChatSentDTO{}},
 		"chat.delivery_failed": {ChatDeliveryFailedDTO{}},
 		"game.rules_changed": {
 			RulesChangedDTO{},

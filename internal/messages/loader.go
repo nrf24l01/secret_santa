@@ -13,11 +13,11 @@ import (
 
 // Bundle is an immutable set of parsed templates plus catalogs.
 type Bundle struct {
-	version    int
-	buttons    map[string]string
-	commands   map[string]string
-	templates  map[string]*template.Template
-	fixtures   map[string][]any
+	version   int
+	buttons   map[string]string
+	commands  map[string]string
+	templates map[string]*template.Template
+	fixtures  map[string][]any
 }
 
 type manifestFile struct {

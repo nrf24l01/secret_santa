@@ -8,11 +8,11 @@ type NoGameDTO struct{}
 
 // InvitationDTO is the pre-registration invitation screen.
 type InvitationDTO struct {
-	Title               string
+	Title                string
 	RegistrationDeadline int64 // epoch millis, 0 if unset
-	GiftDeadline        int64
-	Budget              string
-	Timezone            string
+	GiftDeadline         int64
+	Budget               string
+	Timezone             string
 }
 
 // RegisteredDTO confirms registration and prompts for wishes.
@@ -20,14 +20,14 @@ type RegisteredDTO struct{}
 
 // UserMenuDTO is the participant main menu.
 type UserMenuDTO struct {
-	Title                string
-	RecipientName        string
-	RecipientUsername    string
-	GiftDeadline         int64
-	Budget               string
-	GiftReady            bool
-	HasRecipient         bool
-	Timezone             string
+	Title             string
+	RecipientName     string
+	RecipientUsername string
+	GiftDeadline      int64
+	Budget            string
+	GiftReady         bool
+	HasRecipient      bool
+	Timezone          string
 }
 
 // WaitingDTO is shown between registration closure and the draw.
@@ -119,8 +119,8 @@ type ChatDeliveryFailedDTO struct{}
 
 // RulesChangedDTO notifies about a game settings change.
 type RulesChangedDTO struct {
-	Title     string
-	Budget    string
-	Rules     string
-	Timezone  string
+	Title    string
+	Budget   string
+	Rules    string
+	Timezone string
 }
