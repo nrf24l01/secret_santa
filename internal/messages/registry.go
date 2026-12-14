@@ -78,6 +78,16 @@ func registryFixtures() map[string][]any {
 		"admin.participant_left": {
 			AdminParticipantDTO{Name: "Александр", Count: 16},
 		},
+		"superadmin.draw_blocked": {
+			struct{}{},
+		},
+		"superadmin.feasible":     {struct{}{}},
+		"superadmin.infeasible":   {struct{}{}},
+		"superadmin.search_limit": {struct{}{}},
+		"admin.draw_result": {
+			DrawStatsDTO{},
+			DrawStatsDTO{Count: 24, Wishes: 18, Queued: 24},
+		},
 		"chat.compose": {
 			ChatComposeDTO{RecipientName: "Александр"},
 			ChatComposeDTO{RecipientName: "Александр", ToSanta: true},

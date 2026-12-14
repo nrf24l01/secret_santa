@@ -162,6 +162,13 @@ type AdminParticipantDTO struct {
 	Count    int
 }
 
+// DrawStatsDTO is the admin draw summary.
+type DrawStatsDTO struct {
+	Count  int
+	Wishes int
+	Queued int
+}
+
 // GameCancelledDTO announces cancellation.
 type GameCancelledDTO struct {
 	Title string
