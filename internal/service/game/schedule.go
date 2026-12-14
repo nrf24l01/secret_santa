@@ -283,22 +283,22 @@ func (s *Service) notifyNotReady(ctx context.Context, g domain.Game, templateID,
 
 func enqueueTo(ctx context.Context, d interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}, rows interface {
-	Next() bool
-	Scan(...any) error
-}, gameID int64, templateID, payload, idempotency string) error {
-	i := 0
+}, rows *sql.Rows, gameID int64, templateID, payload, idempotency string) error {
+	// Collect first: with a single pooled connection, enqueueing while rows
+	// are open would deadlock.
+	var chatIDs []int64
 	for rows.Next() {
 		var chatID int64
 		if err := rows.Scan(&chatID); err != nil {
 			return err
 		}
-		i++
-		_, err := worker.Enqueue(ctx, d, worker.Notification{
+		chatIDs = append(chatIDs, chatID)
+	}
+	for _, chatID := range chatIDs {
+		if _, err := worker.Enqueue(ctx, d, worker.Notification{
 			GameID: gameID, TelegramChatID: chatID, Type: "REMINDER", TemplateID: templateID,
 			Payload: []byte(payload), Idempotency: idempotency + "_" + fmt.Sprint(chatID),
-		})
-		if err != nil {
+		}); err != nil {
 			return err
 		}
 	}
