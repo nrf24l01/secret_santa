@@ -1,0 +1,8 @@
+telegram:
+  token: "BOT_TOKEN"
+  api_url: "https://api.telegram.org"
+admins:
+  - 123456789
+  - 987654321
+super_admins:
+  - 112233445
