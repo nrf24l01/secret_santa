@@ -1,0 +1,4 @@
+Переписка
+
+{{ range .Messages }}{{ if eq .Direction "to" }}&gt; {{ else }}&lt; {{ end }}{{ escape .Text }}
+{{ end }}{{ if .HasMore }}Ещё сообщения есть в истории.{{ end }}

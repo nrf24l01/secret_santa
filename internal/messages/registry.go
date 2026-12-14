@@ -1,0 +1,95 @@
+package messages
+
+// registryFixtures returns fixture data used to validate every registered
+// template on load, covering both empty and populated optional branches.
+func registryFixtures() map[string][]any {
+	return map[string][]any{
+		"user.no_game": {
+			NoGameDTO{},
+		},
+		"registration.invitation": {
+			InvitationDTO{},
+			InvitationDTO{
+				Title:                "Тайный Санта",
+				RegistrationDeadline: 1000000,
+				GiftDeadline:         2000000,
+				Budget:               "1500 ₽",
+				Timezone:             "UTC",
+			},
+		},
+		"registration.registered": {
+			RegisteredDTO{},
+		},
+		"user.menu": {
+			UserMenuDTO{},
+			UserMenuDTO{
+				Title:             "Тайный Санта",
+				RecipientName:     "Александр",
+				RecipientUsername: "alex",
+				GiftDeadline:      1000000,
+				Budget:            "1500 ₽",
+				Timezone:          "UTC",
+				HasRecipient:      true,
+				GiftReady:         true,
+			},
+		},
+		"game.waiting": {
+			WaitingDTO{Title: "Тайный Санта"},
+		},
+		"game.finished": {
+			FinishedDTO{Title: "Тайный Санта", Status: "FINISHED"},
+			FinishedDTO{Title: "Тайный Санта", Status: "FINISHED", HasAssignment: true, RecipientName: "Александр"},
+		},
+		"game.assignment": {
+			AssignmentDTO{},
+			AssignmentDTO{
+				RecipientName:     "Александр",
+				RecipientUsername: "alex",
+				Wishlist:          "Книга",
+				HasWishlist:       true,
+				GiftDeadline:      1000000,
+				Budget:            "1500 ₽",
+				Timezone:          "UTC",
+			},
+		},
+		"wishlist.current": {
+			WishlistCurrentDTO{},
+			WishlistCurrentDTO{Content: "Книга", HasContent: true},
+		},
+		"wishlist.changed": {
+			WishlistChangedDTO{RecipientName: "Александр", Diff: "+ Чай."},
+		},
+		"wishlist.added": {
+			WishlistAddedDTO{RecipientName: "Александр", Wishes: "Книга"},
+		},
+		"wishlist.removed": {
+			WishlistRemovedDTO{RecipientName: "Александр"},
+		},
+		"wishlist.resync": {
+			WishlistResyncDTO{RecipientName: "Александр", Wishes: "Книга"},
+		},
+		"chat.compose": {
+			ChatComposeDTO{RecipientName: "Александр"},
+			ChatComposeDTO{RecipientName: "Александр", ToSanta: true},
+		},
+		"chat.incoming_from_santa": {
+			ChatIncomingDTO{},
+			ChatIncomingDTO{Text: "Какой размер?", SenderName: "Александр"},
+		},
+		"chat.incoming_from_recipient": {
+			ChatIncomingDTO{},
+			ChatIncomingDTO{Text: "Обычно L", SenderName: "Александр"},
+		},
+		"chat.history": {
+			ChatHistoryDTO{},
+			ChatHistoryDTO{Messages: []ChatHistoryItem{{Direction: "to", Text: "Привет"}}, HasMore: true},
+		},
+		"chat.queued":  {ChatQueuedDTO{}},
+		"chat.sent":    {ChatSentDTO{}},
+		"chat.delivery_failed": {ChatDeliveryFailedDTO{}},
+		"game.rules_changed": {
+			RulesChangedDTO{},
+			RulesChangedDTO{Title: "Тайный Санта", Budget: "1500 ₽", Rules: "Правила", Timezone: "UTC"},
+		},
+	}
+}

@@ -1,0 +1,75 @@
+version: 1
+buttons:
+  join: "Участвую"
+  decline: "Не участвую"
+  skip: "Пропустить"
+  chat_recipient: "Написать получателю"
+  chat_santa: "Написать Тайному Санте"
+  chat_reply: "Ответить"
+  chat_history: "Переписки"
+  my_wishes: "Мои пожелания"
+  edit_wishes: "Изменить пожелания"
+  recipient_wishes: "Пожелания получателя"
+  all_wishes: "Все пожелания"
+  delete_wishes: "Удалить"
+  confirm: "Подтвердить"
+  cancel: "Отмена"
+  back: "Назад"
+  main_menu: "Главное меню"
+  gift_ready: "Подарок готов"
+  gift_not_ready: "Подарок ещё не готов"
+  rules: "Правила игры"
+  withdraw: "Отказаться от участия"
+commands:
+  start: "Открыть меню"
+  join: "Участвовать в игре"
+  leave: "Отказаться от участия"
+  wish: "Изменить пожелания"
+  my_wish: "Показать мои пожелания"
+  recipient: "Показать получателя подарка"
+  ask: "Написать получателю"
+  santa: "Написать Тайному Санте"
+  chats: "История переписок"
+  status: "Статус игры"
+  ready: "Отметить подарок готовым"
+  cancel: "Отменить ввод"
+  help: "Справка"
+  admin: "Панель администратора"
+  create_game: "Создать игру"
+  settings: "Настройки игры"
+  open_registration: "Открыть регистрацию"
+  close_registration: "Закрыть регистрацию"
+  extend_registration: "Изменить дедлайн регистрации"
+  users: "Список участников"
+  kick: "Исключить участника"
+  stats: "Статистика"
+  start_game: "Провести жеребьёвку"
+  broadcast: "Объявление участникам"
+  retry_notifications: "Повторить доставку уведомлений"
+  reload_templates: "Перезагрузить шаблоны"
+  finish_game: "Завершить игру"
+  cancel_game: "Отменить игру"
+  superadmin: "Панель суперадминистратора"
+  assignment_rules: "Ограничения распределения"
+  check_assignment_rules: "Проверить распределение"
+templates:
+  user.no_game: ru/user/no_game.tmpl
+  registration.invitation: ru/registration/invitation.tmpl
+  registration.registered: ru/registration/registered.tmpl
+  user.menu: ru/user/menu.tmpl
+  game.waiting: ru/game/waiting.tmpl
+  game.finished: ru/game/finished.tmpl
+  game.assignment: ru/game/assignment.tmpl
+  game.rules_changed: ru/game/rules_changed.tmpl
+  wishlist.current: ru/wishlist/current.tmpl
+  wishlist.changed: ru/wishlist/changed.tmpl
+  wishlist.added: ru/wishlist/added.tmpl
+  wishlist.removed: ru/wishlist/removed.tmpl
+  wishlist.resync: ru/wishlist/resync.tmpl
+  chat.compose: ru/chat/compose.tmpl
+  chat.incoming_from_santa: ru/chat/incoming_from_santa.tmpl
+  chat.incoming_from_recipient: ru/chat/incoming_from_recipient.tmpl
+  chat.history: ru/chat/history.tmpl
+  chat.queued: ru/chat/queued.tmpl
+  chat.sent: ru/chat/sent.tmpl
+  chat.delivery_failed: ru/chat/delivery_failed.tmpl

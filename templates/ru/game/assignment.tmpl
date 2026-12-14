@@ -1,0 +1,7 @@
+Ты даришь подарок: <b>{{ escape .RecipientName }}</b>{{ if .RecipientUsername }} (@{{ escape .RecipientUsername }}){{ end }}.
+
+<b>Пожелания</b>
+{{ if .HasWishlist }}{{ escape .Wishlist }}{{ else }}Пожеланий пока нет.{{ end }}
+
+Вручение до {{ date .GiftDeadline .Timezone }}.
+{{ if .Budget }}Бюджет: {{ escape .Budget }}.{{ end }}

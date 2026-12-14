@@ -1,0 +1,7 @@
+<b>{{ escape .Title }}</b>
+
+{{ if .RegistrationDeadline }}Регистрация до {{ date .RegistrationDeadline .Timezone }}.{{ end }}
+{{ if .GiftDeadline }}Вручение подарков до {{ date .GiftDeadline .Timezone }}.{{ end }}
+{{ if .Budget }}Бюджет: {{ escape .Budget }}.{{ end }}
+
+Участвуешь?
