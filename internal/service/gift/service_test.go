@@ -143,7 +143,7 @@ func TestCancelStopsPendingDeliveries(t *testing.T) {
 		// No assignments in this fixture; skip chat message test part.
 		_ = err
 	}
-	if err := svc.CancelGame(ctx, gameID); err != nil {
+	if err := svc.CancelGame(ctx, d.DB, gameID); err != nil {
 		t.Fatal(err)
 	}
 	var status string
@@ -191,7 +191,7 @@ func TestReminderSkipsReadyParticipants(t *testing.T) {
 		t.Fatal(err)
 	}
 	gs := game.NewService(d, clk, nil)
-	if err := gs.ProcessDueEvents(ctx); err != nil {
+	if err := gs.ProcessDueEvents(ctx, d.DB); err != nil {
 		t.Fatal(err)
 	}
 	var notified int

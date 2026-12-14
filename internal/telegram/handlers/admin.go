@@ -21,6 +21,7 @@ const (
 	sessionAwaitingChatSanta     = session.StateAwaitingChatToSanta
 	sessionAdminBroadcast        = session.StateAdminAwaitingBroadcast
 	sessionAdminKick             = session.StateAdminAwaitingKick
+	sessionAwaitingChatReply     = session.StateAwaitingChatReply
 )
 
 // telegram2 is a local alias for keyboard return values.
@@ -56,6 +57,9 @@ func (h *Hub) freeText(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return h.saveWishlist(ctx, tx, env, userID)
 	case sessionAwaitingChatRecipient, sessionAwaitingChatSanta:
 		return h.sendChat(ctx, tx, env, userID, sess.State == sessionAwaitingChatSanta)
+	case sessionAwaitingChatReply:
+		replyID := atoi64(sess.Payload)
+		return h.sendChatReply(ctx, tx, env, userID, replyID)
 	case sessionAdminBroadcast:
 		return h.broadcastText(ctx, tx, env, userID)
 	case sessionAdminKick:
@@ -108,6 +112,12 @@ func (h *Hub) callback(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return h.startChatCompose(ctx, tx, env, userID, true)
 	case data == "chat:history":
 		return h.showHistory(ctx, tx, env, userID)
+	case strings.HasPrefix(data, "chat:reply:"):
+		replyID := atoi64(strings.TrimPrefix(data, "chat:reply:"))
+		if err := h.sessions.SetTxf(ctx, tx, userID, sessionAwaitingChatReply, fmt.Sprint(replyID), 0); err != nil {
+			return err
+		}
+		return h.RenderText(ctx, env.ChatID, "Введите ответ:", replyKeyboard(h.bundle.Get(), "cancel"))
 	case data == "gift:ready":
 		return h.toggleReady(ctx, tx, env, userID)
 	case strings.HasPrefix(data, "adm:"):
@@ -140,7 +150,7 @@ func (h *Hub) setTitle(ctx context.Context, tx repository.DBTX, env Envelope, us
 	if err != nil {
 		return nil
 	}
-	if err := h.gameSvc.SetTitle(ctx, g.ID, env.Text); err != nil {
+	if err := h.gameSvc.SetTitle(ctx, tx, g.ID, env.Text); err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
@@ -152,7 +162,7 @@ func (h *Hub) setBudget(ctx context.Context, tx repository.DBTX, env Envelope, u
 	if err != nil {
 		return nil
 	}
-	if err := h.gameSvc.SetBudget(ctx, g.ID, env.Text); err != nil {
+	if err := h.gameSvc.SetBudget(ctx, tx, g.ID, env.Text); err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
@@ -164,7 +174,7 @@ func (h *Hub) setRules(ctx context.Context, tx repository.DBTX, env Envelope, us
 	if err != nil {
 		return nil
 	}
-	if err := h.gameSvc.SetRules(ctx, g.ID, env.Text); err != nil {
+	if err := h.gameSvc.SetRules(ctx, tx, g.ID, env.Text); err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
@@ -176,7 +186,7 @@ func (h *Hub) setTimezone(ctx context.Context, tx repository.DBTX, env Envelope,
 	if err != nil {
 		return nil
 	}
-	if err := h.gameSvc.SetTimezone(ctx, g.ID, env.Text); err != nil {
+	if err := h.gameSvc.SetTimezone(ctx, tx, g.ID, env.Text); err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
@@ -194,9 +204,9 @@ func (h *Hub) setDeadline(ctx context.Context, tx repository.DBTX, env Envelope,
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	if registration {
-		err = h.gameSvc.SetRegistrationDeadline(ctx, g.ID, t)
+		err = h.gameSvc.SetRegistrationDeadline(ctx, tx, g.ID, t)
 	} else {
-		err = h.gameSvc.SetGiftDeadline(ctx, g.ID, t)
+		err = h.gameSvc.SetGiftDeadline(ctx, tx, g.ID, t)
 	}
 	if err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
@@ -401,12 +411,12 @@ func participantStatusLabel(s domain.ParticipantStatus) string {
 }
 
 // startDraw shows the draw confirmation.
-func (h *Hub) startDraw(ctx context.Context, tx repository.DBTX, env Envelope) error {
+func (h *Hub) startDraw(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	g, err := h.currentGame(ctx, tx)
 	if err != nil {
 		return nil
 	}
-	fp, err := h.drawSvc.FingerprintOf(ctx, g.ID)
+	fp, err := h.drawSvc.FingerprintOf(ctx, tx, g.ID)
 	if err != nil {
 		return err
 	}
@@ -425,38 +435,38 @@ func (h *Hub) startDraw(ctx context.Context, tx repository.DBTX, env Envelope) e
 	}
 	kb := telegram.InlineKeyboard{{{Text: h.bundle.Get().Button("confirm"), Data: "adm:draw_confirm"}}}
 	// Stash the fingerprint for the confirm step.
-	if err := h.sessions.Set(ctx, env.From.ID, sessionAdminBroadcast, "draw:"+fmt.Sprint(fp.GameID)+":"+fmt.Sprint(fp.RosterVersion)+":"+fmt.Sprint(fp.ConstraintVersion)+":"+fmt.Sprint(fp.SettingsVersion)+":"+fmt.Sprint(fp.ParticipantCount), g.ID); err != nil {
+	if err := h.sessions.SetTxf(ctx, tx, userID, sessionAdminBroadcast, "draw:"+fmt.Sprint(fp.GameID)+":"+fp.Status+":"+fmt.Sprint(fp.RosterVersion)+":"+fmt.Sprint(fp.ConstraintVersion)+":"+fmt.Sprint(fp.SettingsVersion)+":"+fmt.Sprint(fp.ParticipantCount), g.ID); err != nil {
 		return err
 	}
 	return h.RenderText(ctx, env.ChatID, b.String(), kb)
 }
 
 // confirmDraw executes the confirmed draw.
-func (h *Hub) confirmDraw(ctx context.Context, tx repository.DBTX, env Envelope) error {
-	sess, err := h.sessions.Get(ctx, env.From.ID)
+func (h *Hub) confirmDraw(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
+	sess, err := h.sessions.GetTx(ctx, tx, userID)
 	if err != nil || !strings.HasPrefix(sess.Payload, "draw:") {
-		return h.startDraw(ctx, tx, env)
+		return h.startDraw(ctx, tx, env, userID)
 	}
 	parts := strings.Split(strings.TrimPrefix(sess.Payload, "draw:"), ":")
-	if len(parts) != 5 {
-		return h.startDraw(ctx, tx, env)
+	if len(parts) != 6 {
+		return h.startDraw(ctx, tx, env, userID)
 	}
 	var gameID int64
 	var rv, cv, sv int64
 	var count int
 	fmt.Sscanf(parts[0], "%d", &gameID)
-	fmt.Sscanf(parts[1], "%d", &rv)
-	fmt.Sscanf(parts[2], "%d", &cv)
-	fmt.Sscanf(parts[3], "%d", &sv)
-	fmt.Sscanf(parts[4], "%d", &count)
-	out, err := h.drawSvc.StartGame(ctx, draw2.Fingerprint{
-		GameID: gameID, Status: "WAITING",
+	fmt.Sscanf(parts[2], "%d", &rv)
+	fmt.Sscanf(parts[3], "%d", &cv)
+	fmt.Sscanf(parts[4], "%d", &sv)
+	fmt.Sscanf(parts[5], "%d", &count)
+	out, err := h.drawSvc.StartGame(ctx, tx, draw2.Fingerprint{
+		GameID: gameID, Status: parts[1],
 		RosterVersion: rv, ConstraintVersion: cv, SettingsVersion: sv, ParticipantCount: count,
 	})
 	if err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
-	_ = h.sessions.Clear(ctx, env.From.ID)
+	_ = session.ClearTxf(ctx, tx, userID)
 	switch out.Result {
 	case "OK":
 		return h.RenderText(ctx, env.ChatID, fmt.Sprintf("Жеребёвка завершена. Назначений: %d.", out.Assignments), nil)
@@ -495,7 +505,7 @@ func (h *Hub) adminCallback(ctx context.Context, tx repository.DBTX, env Envelop
 	case "adm:dashboard":
 		return h.adminDashboard(ctx, tx, env)
 	case "adm:create_game":
-		if _, err := h.gameSvc.CreateGame(ctx, env.From.ID, ""); err != nil {
+		if _, err := h.gameSvc.CreateGame(ctx, tx, env.From.ID, ""); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		return h.adminDashboard(ctx, tx, env)
@@ -512,13 +522,13 @@ func (h *Hub) adminCallback(ctx context.Context, tx repository.DBTX, env Envelop
 		if err != nil {
 			return nil
 		}
-		if err := h.gameSvc.OpenRegistration(ctx, env.From.ID); err != nil {
+		if err := h.gameSvc.OpenRegistration(ctx, tx, env.From.ID); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		_ = g
 		return h.adminDashboard(ctx, tx, env)
 	case "adm:close_registration":
-		if err := h.gameSvc.CloseRegistration(ctx, env.From.ID); err != nil {
+		if err := h.gameSvc.CloseRegistration(ctx, tx, env.From.ID); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		return h.adminDashboard(ctx, tx, env)
@@ -528,9 +538,9 @@ func (h *Hub) adminCallback(ctx context.Context, tx repository.DBTX, env Envelop
 		}
 		return h.RenderText(ctx, env.ChatID, "Отправь дедлайн регистрации: DD.MM.YYYY HH:MM или длительность (30m, 12h, 3d).", nil)
 	case "adm:start_game":
-		return h.startDraw(ctx, tx, env)
+		return h.startDraw(ctx, tx, env, userID)
 	case "adm:draw_confirm":
-		return h.confirmDraw(ctx, tx, env)
+		return h.confirmDraw(ctx, tx, env, userID)
 	case "adm:broadcast":
 		if err := h.sessions.SetTxf(ctx, tx, userID, sessionAdminBroadcast, "", 0); err != nil {
 			return err
@@ -543,17 +553,42 @@ func (h *Hub) adminCallback(ctx context.Context, tx repository.DBTX, env Envelop
 			return err
 		}
 		return h.RenderText(ctx, env.ChatID, "Отправь Telegram ID участника для исключения.", nil)
+	case "adm:set_reg_deadline":
+		if err := h.sessions.SetTxf(ctx, tx, userID, session.StateAdminAwaitingRegDeadline, "", 0); err != nil {
+			return err
+		}
+		return h.RenderText(ctx, env.ChatID, "Отправь дедлайн регистрации: DD.MM.YYYY HH:MM или длительность (30m, 12h, 3d).", nil)
+	case "adm:set_gift_deadline":
+		if err := h.sessions.SetTxf(ctx, tx, userID, session.StateAdminAwaitingGiftDeadline, "", 0); err != nil {
+			return err
+		}
+		return h.RenderText(ctx, env.ChatID, "Отправь дедлайн вручения подарков: DD.MM.YYYY HH:MM или длительность (30m, 12h, 3d).", nil)
+	case "adm:set_budget":
+		if err := h.sessions.SetTxf(ctx, tx, userID, session.StateAdminAwaitingBudget, "", 0); err != nil {
+			return err
+		}
+		return h.RenderText(ctx, env.ChatID, "Отправь бюджет одним сообщением.", nil)
+	case "adm:set_rules":
+		if err := h.sessions.SetTxf(ctx, tx, userID, session.StateAdminAwaitingRules, "", 0); err != nil {
+			return err
+		}
+		return h.RenderText(ctx, env.ChatID, "Отправь правила игры одним сообщением.", nil)
+	case "adm:set_timezone":
+		if err := h.sessions.SetTxf(ctx, tx, userID, session.StateAdminAwaitingTimezone, "", 0); err != nil {
+			return err
+		}
+		return h.RenderText(ctx, env.ChatID, "Отправь IANA-имя часового пояса (например Europe/Moscow).", nil)
 	case "adm:delivery":
 		return h.adminDelivery(ctx, tx, env)
 	case "adm:retry_notifications":
 		return h.adminRetry(ctx, tx, env)
 	case "adm:finish_game":
-		if err := h.giftSvc.FinishGame(ctx, env.From.ID); err != nil {
+		if err := h.giftSvc.FinishGame(ctx, tx, env.From.ID); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		return h.adminDashboard(ctx, tx, env)
 	case "adm:cancel_game":
-		if err := h.giftSvc.CancelGame(ctx, h.currentGameID(ctx, tx)); err != nil {
+		if err := h.giftSvc.CancelGame(ctx, tx, h.currentGameID(ctx, tx)); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		return h.adminDashboard(ctx, tx, env)

@@ -22,19 +22,19 @@ func (h *Hub) adminCommand(ctx context.Context, tx repository.DBTX, env Envelope
 	case "/admin":
 		return h.adminDashboard(ctx, tx, env)
 	case "/create_game":
-		if _, err := h.gameSvc.CreateGame(ctx, env.From.ID, ""); err != nil {
+		if _, err := h.gameSvc.CreateGame(ctx, tx, env.From.ID, ""); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		return h.adminDashboard(ctx, tx, env)
 	case "/settings":
 		return h.adminSettings(ctx, tx, env)
 	case "/open_registration":
-		if err := h.gameSvc.OpenRegistration(ctx, env.From.ID); err != nil {
+		if err := h.gameSvc.OpenRegistration(ctx, tx, env.From.ID); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		return h.adminDashboard(ctx, tx, env)
 	case "/close_registration":
-		if err := h.gameSvc.CloseRegistration(ctx, env.From.ID); err != nil {
+		if err := h.gameSvc.CloseRegistration(ctx, tx, env.From.ID); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		return h.adminDashboard(ctx, tx, env)
@@ -57,7 +57,7 @@ func (h *Hub) adminCommand(ctx context.Context, tx repository.DBTX, env Envelope
 	case "/stats":
 		return h.adminDelivery(ctx, tx, env)
 	case "/start_game":
-		return h.startDraw(ctx, tx, env)
+		return h.startDraw(ctx, tx, env, userID)
 	case "/broadcast":
 		if err := h.sessions.SetTxf(ctx, tx, userID, sessionAdminBroadcast, "", 0); err != nil {
 			return err
@@ -68,12 +68,12 @@ func (h *Hub) adminCommand(ctx context.Context, tx repository.DBTX, env Envelope
 	case "/reload_templates":
 		return h.reloadTemplates(ctx, tx, env)
 	case "/finish_game":
-		if err := h.giftSvc.FinishGame(ctx, env.From.ID); err != nil {
+		if err := h.giftSvc.FinishGame(ctx, tx, env.From.ID); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		return h.adminDashboard(ctx, tx, env)
 	case "/cancel_game":
-		if err := h.giftSvc.CancelGame(ctx, h.currentGameID(ctx, tx)); err != nil {
+		if err := h.giftSvc.CancelGame(ctx, tx, h.currentGameID(ctx, tx)); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		return h.adminDashboard(ctx, tx, env)
@@ -375,7 +375,7 @@ func (h *Hub) checkRules(ctx context.Context, tx repository.DBTX, env Envelope) 
 	if err != nil {
 		return nil
 	}
-	res, diag, err := h.drawSvc.Preview(ctx, g.ID)
+	res, diag, err := h.drawSvc.Preview(ctx, tx, g.ID)
 	if err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}

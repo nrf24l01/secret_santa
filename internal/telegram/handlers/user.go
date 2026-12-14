@@ -128,7 +128,7 @@ func templatesDir() string {
 	if pathExists("/app/templates/manifest.yaml") {
 		return "/app/templates"
 	}
-	for _, c := range []string{"templates", "../../templates", "../../../templates"} {
+	for _, c := range []string{"templates", "../templates", "../../templates", "../../../templates"} {
 		if pathExists(c + "/manifest.yaml") {
 			return c
 		}
@@ -230,11 +230,25 @@ func (h *Hub) RenderPayload(templateID string, payload json.RawMessage) (string,
 
 // Scheduler exposes the deadline scheduler loop.
 func (h *Hub) Scheduler() *schedulerLoop {
-	return &schedulerLoop{svc: h.gameSvc, log: h.log}
+	return &schedulerLoop{db: h.db, svc: h.gameSvc, log: h.log}
+}
+
+// processOnce runs one scheduler cycle inside its own short transaction.
+func (s *schedulerLoop) processOnce(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := s.svc.ProcessDueEvents(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }
 
 // schedulerLoop drives scheduled events.
 type schedulerLoop struct {
+	db  *db.DB
 	svc *game.Service
 	log *slog.Logger
 }
@@ -244,7 +258,7 @@ func (s *schedulerLoop) Run(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
-		if err := s.svc.ProcessDueEvents(ctx); err != nil && ctx.Err() == nil {
+		if err := s.processOnce(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("scheduler.event.failed", slog.String("error_kind", logx.SafeErr(err)))
 		}
 		select {

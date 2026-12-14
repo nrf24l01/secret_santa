@@ -265,11 +265,11 @@ func TestActiveGameMenuShowsAssignment(t *testing.T) {
 	if _, err := d.Exec(`UPDATE games SET status='WAITING' WHERE id=?`, gameID); err != nil {
 		t.Fatal(err)
 	}
-	fp, err := h.drawSvc.FingerprintOf(t.Context(), gameID)
+	fp, err := h.drawSvc.FingerprintOf(t.Context(), d.DB, gameID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := h.drawSvc.StartGame(t.Context(), fp)
+	out, err := h.drawSvc.StartGame(t.Context(), d.DB, fp)
 	if err != nil || out.Result != "OK" {
 		t.Fatalf("draw: %+v err=%v", out, err)
 	}
@@ -296,8 +296,8 @@ func TestFinishedGameReadOnlyAssignment(t *testing.T) {
 	if _, err := d.Exec(`UPDATE games SET status='WAITING' WHERE id=?`, gameID); err != nil {
 		t.Fatal(err)
 	}
-	fp, _ := h.drawSvc.FingerprintOf(t.Context(), gameID)
-	if _, err := h.drawSvc.StartGame(t.Context(), fp); err != nil {
+	fp, _ := h.drawSvc.FingerprintOf(t.Context(), d.DB, gameID)
+	if _, err := h.drawSvc.StartGame(t.Context(), d.DB, fp); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(`UPDATE games SET status='FINISHED', finished_at=? WHERE id=?`, clk.Now().UnixMilli(), gameID); err != nil {

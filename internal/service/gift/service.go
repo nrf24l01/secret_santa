@@ -78,12 +78,8 @@ func (s *Service) Stats(ctx context.Context, q repository, gameID int64) (Stats,
 
 // CancelGame transitions a non-terminal game to CANCELLED, cancels pending
 // notifications, and marks undelivered chat messages cancelled.
-func (s *Service) CancelGame(ctx context.Context, gameID int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
+func (s *Service) CancelGame(ctx context.Context, q repository, gameID int64) error {
+	tx := q
 	var status string
 	if err := tx.QueryRowContext(ctx, `SELECT status FROM games WHERE id=?`, gameID).Scan(&status); err != nil {
 		return fmt.Errorf("gift: game: %w", err)
@@ -151,21 +147,14 @@ func (s *Service) CancelGame(ctx context.Context, gameID int64) error {
 		gameID, now); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
 	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", gameID), slog.String("to", string(domain.StatusCancelled)))
 	return nil
 }
 
 // FinishGame transitions an active game to FINISHED and cancels pending
 // scheduled events (they can no longer fire a terminal transition).
-func (s *Service) FinishGame(ctx context.Context, actorID int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
+func (s *Service) FinishGame(ctx context.Context, q repository, actorID int64) error {
+	tx := q
 	var gameID int64
 	var status string
 	if err := tx.QueryRowContext(ctx, `SELECT id, status FROM games WHERE status IN ('DRAFT','REGISTRATION','WAITING','ACTIVE') LIMIT 1`).Scan(&gameID, &status); err != nil {
@@ -182,9 +171,6 @@ func (s *Service) FinishGame(ctx context.Context, actorID int64) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_telegram_id, game_id, action, metadata, created_at) VALUES (?, ?, 'game.finished', '{}', ?)`, actorID, gameID, now); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", gameID), slog.String("to", string(domain.StatusFinished)))

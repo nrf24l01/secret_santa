@@ -9,6 +9,7 @@ import (
 
 	"santa/internal/domain"
 	"santa/internal/logx"
+	"santa/internal/repository"
 	"santa/internal/worker"
 )
 
@@ -34,19 +35,19 @@ type AdminNotifier func(ctx context.Context, gameID int64, templateID string, pa
 
 // ensureSchedules creates pending reminder events for the current settings,
 // skipping thresholds that have already elapsed.
-func (s *Service) ensureSchedules(ctx context.Context, gameID int64) error {
-	g, err := s.Get(ctx, gameID)
+func (s *Service) ensureSchedules(ctx context.Context, q repository.DBTX, gameID int64) error {
+	g, err := s.Get(ctx, q, gameID)
 	if err != nil {
 		return err
 	}
 	now := s.nowMillis()
-	if err := s.ensureReg(ctx, g, now); err != nil {
+	if err := s.ensureReg(ctx, q, g, now); err != nil {
 		return err
 	}
-	return s.ensureGift(ctx, g, now)
+	return s.ensureGift(ctx, q, g, now)
 }
 
-func (s *Service) ensureReg(ctx context.Context, g domain.Game, now int64) error {
+func (s *Service) ensureReg(ctx context.Context, q repository.DBTX, g domain.Game, now int64) error {
 	if g.RegistrationDeadline == 0 {
 		return nil
 	}
@@ -64,7 +65,7 @@ func (s *Service) ensureReg(ctx context.Context, g domain.Game, now int64) error
 		if at <= now && th.off > 0 {
 			continue // threshold already elapsed
 		}
-		if _, err := s.db.ExecContext(ctx, `
+		if _, err := q.ExecContext(ctx, `
 			INSERT INTO scheduled_events (game_id, event_type, schedule_version, scheduled_at, status)
 			VALUES (?, ?, ?, ?, 'PENDING')
 			ON CONFLICT (game_id, event_type, schedule_version, scheduled_at) DO NOTHING`,
@@ -75,7 +76,7 @@ func (s *Service) ensureReg(ctx context.Context, g domain.Game, now int64) error
 	return nil
 }
 
-func (s *Service) ensureGift(ctx context.Context, g domain.Game, now int64) error {
+func (s *Service) ensureGift(ctx context.Context, q repository.DBTX, g domain.Game, now int64) error {
 	if g.GiftDeadline == 0 {
 		return nil
 	}
@@ -95,7 +96,7 @@ func (s *Service) ensureGift(ctx context.Context, g domain.Game, now int64) erro
 		if at <= now && th.off > 0 {
 			continue
 		}
-		if _, err := s.db.ExecContext(ctx, `
+		if _, err := q.ExecContext(ctx, `
 			INSERT INTO scheduled_events (game_id, event_type, schedule_version, scheduled_at, status)
 			VALUES (?, ?, ?, ?, 'PENDING')
 			ON CONFLICT (game_id, event_type, schedule_version, scheduled_at) DO NOTHING`,
@@ -108,12 +109,12 @@ func (s *Service) ensureGift(ctx context.Context, g domain.Game, now int64) erro
 
 // Reschedule cancels events of stale schedule versions and recreates them
 // for the current versions. Called after deadline changes.
-func (s *Service) Reschedule(ctx context.Context, gameID int64) error {
-	g, err := s.Get(ctx, gameID)
+func (s *Service) Reschedule(ctx context.Context, q repository.DBTX, gameID int64) error {
+	g, err := s.Get(ctx, q, gameID)
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `
+	if _, err := q.ExecContext(ctx, `
 		UPDATE scheduled_events SET status='CANCELLED', processed_at=?
 		WHERE game_id=? AND status='PENDING' AND (
 			(event_type LIKE 'REG_%' AND schedule_version < ?) OR
@@ -121,13 +122,14 @@ func (s *Service) Reschedule(ctx context.Context, gameID int64) error {
 		s.nowMillis(), gameID, g.RegistrationScheduleVersion, g.GiftScheduleVersion); err != nil {
 		return err
 	}
-	return s.ensureSchedules(ctx, gameID)
+	return s.ensureSchedules(ctx, q, gameID)
 }
 
 // ProcessDueEvents processes every due scheduled event exactly once.
-func (s *Service) ProcessDueEvents(ctx context.Context) error {
+// The caller owns the transaction.
+func (s *Service) ProcessDueEvents(ctx context.Context, q repository.DBTX) error {
 	now := s.nowMillis()
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := q.QueryContext(ctx, `
 		SELECT id, game_id, event_type, schedule_version, scheduled_at
 		FROM scheduled_events WHERE status='PENDING' AND scheduled_at <= ? ORDER BY scheduled_at`, now)
 	if err != nil {
@@ -156,7 +158,7 @@ func (s *Service) ProcessDueEvents(ctx context.Context) error {
 		return err
 	}
 	for _, e := range due {
-		if err := s.processEvent(ctx, e.id, e.game, e.typ, e.ver, e.at); err != nil {
+		if err := s.processEvent(ctx, q, e.id, e.game, e.typ, e.ver, e.at); err != nil {
 			s.log.Warn("scheduler.event.failed", logx.Event("scheduler.event.failed"), logx.Component("scheduler"),
 				slog.String("event_type", e.typ), slog.String("error_kind", logx.SafeErr(err)))
 			// leave PENDING for retry
@@ -165,32 +167,32 @@ func (s *Service) ProcessDueEvents(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) processEvent(ctx context.Context, evID, gameID int64, typ string, version, scheduledAt int64) error {
-	g, err := s.Get(ctx, gameID)
+func (s *Service) processEvent(ctx context.Context, q repository.DBTX, evID, gameID int64, typ string, version, scheduledAt int64) error {
+	g, err := s.Get(ctx, q, gameID)
 	if err != nil {
 		return err
 	}
 	// Version check: an obsolete event is cancelled, never processed.
 	if typ == EventRegClosed || typ == EventRegReminder24h || typ == EventRegReminder1h {
 		if version != g.RegistrationScheduleVersion {
-			return s.cancelEvent(ctx, evID)
+			return s.cancelEvent(ctx, q, evID)
 		}
 	} else {
 		if version != g.GiftScheduleVersion {
-			return s.cancelEvent(ctx, evID)
+			return s.cancelEvent(ctx, q, evID)
 		}
 	}
 	// Obsolete reminders are skipped, transitions always processed.
 	if !isTransition(typ) && scheduledAt < s.nowMillis()-catchUpWindow.Milliseconds() {
-		return s.completeEvent(ctx, evID)
+		return s.completeEvent(ctx, q, evID)
 	}
 	switch typ {
 	case EventRegClosed:
 		if g.Status == domain.StatusRegistration && g.RegistrationDeadline != 0 && s.nowMillis() >= g.RegistrationDeadline {
-			if err := s.CloseRegistration(ctx, 0); err != nil {
+			if err := s.CloseRegistration(ctx, q, 0); err != nil {
 				return err
 			}
-			if err := s.notifyRegistered(ctx, g, "game.closed", fmt.Sprintf(`{"Title":%q}`, g.Title), "reg_closed_"+fmt.Sprint(gameID)+"_"+fmt.Sprint(version)); err != nil {
+			if err := s.notifyRegistered(ctx, q, g, "game.closed", fmt.Sprintf(`{"Title":%q}`, g.Title), "reg_closed_"+fmt.Sprint(gameID)+"_"+fmt.Sprint(version)); err != nil {
 				return err
 			}
 			s.log.Info("scheduler.event.processed", logx.Event("scheduler.event.processed"), logx.Component("scheduler"), slog.String("event_type", typ), slog.Int64("game_id", gameID))
@@ -199,19 +201,19 @@ func (s *Service) processEvent(ctx context.Context, evID, gameID int64, typ stri
 		switch g.Status {
 		case domain.StatusActive:
 			if g.GiftDeadline != 0 && s.nowMillis() >= g.GiftDeadline {
-				if err := s.Finish(ctx, 0); err != nil {
+				if err := s.Finish(ctx, q, 0); err != nil {
 					return err
 				}
-				if err := s.notifyRegistered(ctx, g, "game.finished_notice", fmt.Sprintf(`{"Title":%q}`, g.Title), "gift_done_"+fmt.Sprint(gameID)+"_"+fmt.Sprint(version)); err != nil {
+				if err := s.notifyRegistered(ctx, q, g, "game.finished_notice", fmt.Sprintf(`{"Title":%q}`, g.Title), "gift_done_"+fmt.Sprint(gameID)+"_"+fmt.Sprint(version)); err != nil {
 					return err
 				}
 			}
 		case domain.StatusRegistration, domain.StatusWaiting, domain.StatusDraft:
 			if g.GiftDeadline != 0 && s.nowMillis() >= g.GiftDeadline {
-				if err := s.Cancel(ctx, 0); err != nil {
+				if err := s.Cancel(ctx, q, 0); err != nil {
 					return err
 				}
-				if err := s.notifyRegistered(ctx, g, "game.cancelled_notice", fmt.Sprintf(`{"Title":%q}`, g.Title), "gift_cancel_"+fmt.Sprint(gameID)+"_"+fmt.Sprint(version)); err != nil {
+				if err := s.notifyRegistered(ctx, q, g, "game.cancelled_notice", fmt.Sprintf(`{"Title":%q}`, g.Title), "gift_cancel_"+fmt.Sprint(gameID)+"_"+fmt.Sprint(version)); err != nil {
 					return err
 				}
 			}
@@ -221,7 +223,7 @@ func (s *Service) processEvent(ctx context.Context, evID, gameID int64, typ stri
 	case EventRegReminder24h, EventRegReminder1h:
 		// Reminders for registered participants only make sense while open.
 		if g.Status == domain.StatusRegistration {
-			if err := s.notifyRegistered(ctx, g, "reminders.registration",
+			if err := s.notifyRegistered(ctx, q, g, "reminders.registration",
 				fmt.Sprintf(`{"Deadline":%d,"Timezone":%q}`, g.RegistrationDeadline, g.Timezone),
 				"reg_rem_"+typ+"_"+fmt.Sprint(gameID)+"_"+fmt.Sprint(version)); err != nil {
 				return err
@@ -230,7 +232,7 @@ func (s *Service) processEvent(ctx context.Context, evID, gameID int64, typ stri
 	case EventGiftReminder7d, EventGiftReminder3d, EventGiftReminder24h, EventGiftReminder3h:
 		// Never before the draw; only not-ready participants.
 		if g.Status == domain.StatusActive {
-			if err := s.notifyNotReady(ctx, g, "reminders.gift_deadline",
+			if err := s.notifyNotReady(ctx, q, g, "reminders.gift_deadline",
 				fmt.Sprintf(`{"Deadline":%d,"Timezone":%q}`, g.GiftDeadline, g.Timezone),
 				"gift_rem_"+typ+"_"+fmt.Sprint(gameID)+"_"+fmt.Sprint(version)); err != nil {
 				return err
@@ -239,26 +241,26 @@ func (s *Service) processEvent(ctx context.Context, evID, gameID int64, typ stri
 	default:
 		return fmt.Errorf("scheduler: unknown event type")
 	}
-	return s.completeEvent(ctx, evID)
+	return s.completeEvent(ctx, q, evID)
 }
 
 func isTransition(typ string) bool {
 	return typ == EventRegClosed || typ == EventGiftDeadlineDone
 }
 
-func (s *Service) cancelEvent(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE scheduled_events SET status='CANCELLED', processed_at=? WHERE id=?`, s.nowMillis(), id)
+func (s *Service) cancelEvent(ctx context.Context, q repository.DBTX, id int64) error {
+	_, err := q.ExecContext(ctx, `UPDATE scheduled_events SET status='CANCELLED', processed_at=? WHERE id=?`, s.nowMillis(), id)
 	return err
 }
 
-func (s *Service) completeEvent(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE scheduled_events SET status='DONE', processed_at=? WHERE id=? AND status='PENDING'`, s.nowMillis(), id)
+func (s *Service) completeEvent(ctx context.Context, q repository.DBTX, id int64) error {
+	_, err := q.ExecContext(ctx, `UPDATE scheduled_events SET status='DONE', processed_at=? WHERE id=? AND status='PENDING'`, s.nowMillis(), id)
 	return err
 }
 
 // notifyRegistered enqueues a notification for every registered participant.
-func (s *Service) notifyRegistered(ctx context.Context, g domain.Game, templateID, payload, idempotency string) error {
-	rows, err := s.db.QueryContext(ctx, `
+func (s *Service) notifyRegistered(ctx context.Context, q repository.DBTX, g domain.Game, templateID, payload, idempotency string) error {
+	rows, err := q.QueryContext(ctx, `
 		SELECT u.telegram_id FROM participants p JOIN users u ON u.id = p.user_id
 		WHERE p.game_id=? AND p.status=?`, g.ID, domain.PartRegistered)
 	if err != nil {
@@ -270,8 +272,8 @@ func (s *Service) notifyRegistered(ctx context.Context, g domain.Game, templateI
 
 // notifyNotReady enqueues a reminder for active participants whose gift is
 // not ready (rechecked at event time).
-func (s *Service) notifyNotReady(ctx context.Context, g domain.Game, templateID, payload, idempotency string) error {
-	rows, err := s.db.QueryContext(ctx, `
+func (s *Service) notifyNotReady(ctx context.Context, q repository.DBTX, g domain.Game, templateID, payload, idempotency string) error {
+	rows, err := q.QueryContext(ctx, `
 		SELECT u.telegram_id FROM participants p JOIN users u ON u.id = p.user_id
 		WHERE p.game_id=? AND p.status=? AND p.gift_ready=0`, g.ID, domain.PartRegistered)
 	if err != nil {

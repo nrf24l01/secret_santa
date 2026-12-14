@@ -23,9 +23,9 @@ func newService(t *testing.T) (*Service, *clock.Fake, *db.DB) {
 }
 
 func TestCreateGameAndSingleNonTerminal(t *testing.T) {
-	s, _, _ := newService(t)
+	s, _, d := newService(t)
 	ctx := context.Background()
-	g, err := s.CreateGame(ctx, 111, "")
+	g, err := s.CreateGame(ctx, d.DB, 111, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,14 +35,14 @@ func TestCreateGameAndSingleNonTerminal(t *testing.T) {
 	if g.Title != "Тайный Санта" {
 		t.Errorf("default title = %q", g.Title)
 	}
-	if _, err = s.CreateGame(ctx, 222, ""); err == nil {
+	if _, err = s.CreateGame(ctx, d.DB, 222, ""); err == nil {
 		t.Error("second non-terminal game must be rejected")
 	}
 	// Cancel, then create again.
-	if err = s.Cancel(ctx, 111); err != nil {
+	if err = s.Cancel(ctx, d.DB, 111); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.CreateGame(ctx, 222, "Новая игра"); err != nil {
+	if _, err = s.CreateGame(ctx, d.DB, 222, "Новая игра"); err != nil {
 		t.Errorf("game after cancel: %v", err)
 	}
 }
@@ -88,67 +88,67 @@ func mustLoc(name string) *time.Location {
 }
 
 func TestOpenRegistrationValidation(t *testing.T) {
-	s, clk, _ := newService(t)
+	s, clk, d := newService(t)
 	ctx := context.Background()
-	g, _ := s.CreateGame(ctx, 111, "")
+	g, _ := s.CreateGame(ctx, d.DB, 111, "")
 
 	// Missing deadlines.
-	if err := s.OpenRegistration(ctx, 111); err == nil {
+	if err := s.OpenRegistration(ctx, d.DB, 111); err == nil {
 		t.Error("opening without deadlines must fail")
 	}
 	// Registration deadline in the past relative to gift deadline.
 	reg := clk.Now().Add(24 * time.Hour)
 	gift := clk.Now().Add(2 * time.Hour)
-	if err := s.SetDeadlines(ctx, g.ID, reg, gift); err == nil {
+	if err := s.SetDeadlines(ctx, d.DB, g.ID, reg, gift); err == nil {
 		t.Error("gift deadline must be strictly later than registration")
 	}
 	gift = clk.Now().Add(72 * time.Hour)
-	if err := s.SetDeadlines(ctx, g.ID, reg, gift); err != nil {
+	if err := s.SetDeadlines(ctx, d.DB, g.ID, reg, gift); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.OpenRegistration(ctx, 111); err != nil {
+	if err := s.OpenRegistration(ctx, d.DB, 111); err != nil {
 		t.Fatal(err)
 	}
-	g, _ = s.CurrentGame(ctx)
+	g, _ = s.CurrentGame(ctx, d.DB)
 	if g.Status != domain.StatusRegistration {
 		t.Errorf("status = %q", g.Status)
 	}
 	// Close → WAITING; reopen requires a future deadline.
-	if err := s.CloseRegistration(ctx, 111); err != nil {
+	if err := s.CloseRegistration(ctx, d.DB, 111); err != nil {
 		t.Fatal(err)
 	}
-	g, _ = s.CurrentGame(ctx)
+	g, _ = s.CurrentGame(ctx, d.DB)
 	if g.Status != domain.StatusWaiting {
 		t.Errorf("after close: %q", g.Status)
 	}
-	if err := s.OpenRegistration(ctx, 111); err != nil {
+	if err := s.OpenRegistration(ctx, d.DB, 111); err != nil {
 		t.Fatal(err)
 	}
 	// Deadline passed since opening: reject late registration via clock.
 	clk.Advance(25 * time.Hour)
-	if err := s.JoinCheck(ctx); err == nil {
+	if err := s.JoinCheck(ctx, d.DB); err == nil {
 		t.Error("registration must be rejected after deadline regardless of state")
 	}
 }
 
 func TestGiftDeadlineEditableAfterDraw(t *testing.T) {
-	s, clk, _ := newService(t)
+	s, clk, d := newService(t)
 	ctx := context.Background()
-	g, _ := s.CreateGame(ctx, 111, "")
+	g, _ := s.CreateGame(ctx, d.DB, 111, "")
 	reg := clk.Now().Add(24 * time.Hour)
 	gift := clk.Now().Add(72 * time.Hour)
-	_ = s.SetDeadlines(ctx, g.ID, reg, gift)
-	_ = s.OpenRegistration(ctx, 111)
-	_ = s.CloseRegistration(ctx, 111)
+	_ = s.SetDeadlines(ctx, d.DB, g.ID, reg, gift)
+	_ = s.OpenRegistration(ctx, d.DB, 111)
+	_ = s.CloseRegistration(ctx, d.DB, 111)
 	// Simulate draw by direct transition through service.
-	if err := s.MarkDrawn(ctx); err != nil {
+	if err := s.MarkDrawn(ctx, d.DB); err != nil {
 		t.Fatal(err)
 	}
 	// Past gift deadline rejected after draw.
-	if err := s.SetGiftDeadline(ctx, g.ID, clk.Now().Add(-time.Hour)); err == nil {
+	if err := s.SetGiftDeadline(ctx, d.DB, g.ID, clk.Now().Add(-time.Hour)); err == nil {
 		t.Error("past gift deadline after draw must be rejected")
 	}
-	if err := s.SetGiftDeadline(ctx, g.ID, clk.Now().Add(48*time.Hour)); err != nil {
+	if err := s.SetGiftDeadline(ctx, d.DB, g.ID, clk.Now().Add(48*time.Hour)); err != nil {
 		t.Errorf("future gift deadline after draw: %v", err)
 	}
 }
@@ -156,12 +156,12 @@ func TestGiftDeadlineEditableAfterDraw(t *testing.T) {
 func TestScheduleCreationSkipsElapsedThresholds(t *testing.T) {
 	s, clk, d := newService(t)
 	ctx := context.Background()
-	g, _ := s.CreateGame(ctx, 111, "")
+	g, _ := s.CreateGame(ctx, d.DB, 111, "")
 	_ = g
 	// Deadline 2 hours away: only the 1h reminder fits.
-	_ = s.SetRegistrationDeadline(ctx, g.ID, clk.Now().Add(2*time.Hour))
-	_ = s.SetGiftDeadline(ctx, g.ID, clk.Now().Add(72*time.Hour))
-	_ = s.OpenRegistration(ctx, 111)
+	_ = s.SetRegistrationDeadline(ctx, d.DB, g.ID, clk.Now().Add(2*time.Hour))
+	_ = s.SetGiftDeadline(ctx, d.DB, g.ID, clk.Now().Add(72*time.Hour))
+	_ = s.OpenRegistration(ctx, d.DB, 111)
 	var count int
 	if err := d.QueryRow(`SELECT COUNT(*) FROM scheduled_events WHERE event_type IN ('REG_REMINDER_24H','REG_REMINDER_1H') AND status='PENDING'`).Scan(&count); err != nil {
 		t.Fatal(err)
@@ -177,7 +177,7 @@ func TestScheduleCreationSkipsElapsedThresholds(t *testing.T) {
 		t.Errorf("gift events pending = %d, want 3", giftCount)
 	}
 	// Changing the registration deadline bumps the version and cancels old events.
-	_ = s.SetRegistrationDeadline(ctx, g.ID, clk.Now().Add(48*time.Hour))
+	_ = s.SetRegistrationDeadline(ctx, d.DB, g.ID, clk.Now().Add(48*time.Hour))
 	var cancelled int
 	var ver int
 	if err := d.QueryRow(`SELECT COUNT(*) FROM scheduled_events WHERE event_type LIKE 'REG_%' AND status='CANCELLED'`).Scan(&cancelled); err != nil {
@@ -194,49 +194,49 @@ func TestScheduleCreationSkipsElapsedThresholds(t *testing.T) {
 func TestSchedulerAutoClosesAndCancels(t *testing.T) {
 	s, clk, d := newService(t)
 	ctx := context.Background()
-	g, _ := s.CreateGame(ctx, 111, "")
+	g, _ := s.CreateGame(ctx, d.DB, 111, "")
 	_ = d
-	_ = s.SetRegistrationDeadline(ctx, g.ID, clk.Now().Add(2*time.Hour))
-	_ = s.SetGiftDeadline(ctx, g.ID, clk.Now().Add(72*time.Hour))
-	_ = s.OpenRegistration(ctx, 111)
+	_ = s.SetRegistrationDeadline(ctx, d.DB, g.ID, clk.Now().Add(2*time.Hour))
+	_ = s.SetGiftDeadline(ctx, d.DB, g.ID, clk.Now().Add(72*time.Hour))
+	_ = s.OpenRegistration(ctx, d.DB, 111)
 
 	// Registration deadline passes: REG_CLOSED event fires → WAITING.
 	clk.Advance(3 * time.Hour)
-	if err := s.ProcessDueEvents(ctx); err != nil {
+	if err := s.ProcessDueEvents(ctx, d.DB); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := s.Get(ctx, g.ID)
+	got, _ := s.Get(ctx, d.DB, g.ID)
 	if got.Status != domain.StatusWaiting {
 		t.Errorf("status after reg deadline = %q, want WAITING", got.Status)
 	}
 
 	// Gift deadline passes without a draw → CANCELLED.
 	clk.Advance(70 * time.Hour)
-	if err := s.ProcessDueEvents(ctx); err != nil {
+	if err := s.ProcessDueEvents(ctx, d.DB); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = s.Get(ctx, g.ID)
+	got, _ = s.Get(ctx, d.DB, g.ID)
 	if got.Status != domain.StatusCancelled {
 		t.Errorf("status after gift deadline = %q, want CANCELLED", got.Status)
 	}
 }
 
 func TestSchedulerAutoFinishesActive(t *testing.T) {
-	s, clk, _ := newService(t)
+	s, clk, d := newService(t)
 	ctx := context.Background()
-	g, _ := s.CreateGame(ctx, 111, "")
-	_ = s.SetRegistrationDeadline(ctx, g.ID, clk.Now().Add(2*time.Hour))
-	_ = s.SetGiftDeadline(ctx, g.ID, clk.Now().Add(72*time.Hour))
-	_ = s.OpenRegistration(ctx, 111)
-	_ = s.CloseRegistration(ctx, 111)
-	if err := s.MarkDrawn(ctx); err != nil {
+	g, _ := s.CreateGame(ctx, d.DB, 111, "")
+	_ = s.SetRegistrationDeadline(ctx, d.DB, g.ID, clk.Now().Add(2*time.Hour))
+	_ = s.SetGiftDeadline(ctx, d.DB, g.ID, clk.Now().Add(72*time.Hour))
+	_ = s.OpenRegistration(ctx, d.DB, 111)
+	_ = s.CloseRegistration(ctx, d.DB, 111)
+	if err := s.MarkDrawn(ctx, d.DB); err != nil {
 		t.Fatal(err)
 	}
 	clk.Advance(73 * time.Hour)
-	if err := s.ProcessDueEvents(ctx); err != nil {
+	if err := s.ProcessDueEvents(ctx, d.DB); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := s.Get(ctx, g.ID)
+	got, _ := s.Get(ctx, d.DB, g.ID)
 	if got.Status != domain.StatusFinished {
 		t.Errorf("status = %q, want FINISHED", got.Status)
 	}
@@ -245,13 +245,13 @@ func TestSchedulerAutoFinishesActive(t *testing.T) {
 func TestDeadlineChangeDoesNotDuplicateReminders(t *testing.T) {
 	s, clk, d := newService(t)
 	ctx := context.Background()
-	g, _ := s.CreateGame(ctx, 111, "")
-	_ = s.SetRegistrationDeadline(ctx, g.ID, clk.Now().Add(48*time.Hour))
-	_ = s.SetGiftDeadline(ctx, g.ID, clk.Now().Add(72*time.Hour))
-	_ = s.OpenRegistration(ctx, 111)
+	g, _ := s.CreateGame(ctx, d.DB, 111, "")
+	_ = s.SetRegistrationDeadline(ctx, d.DB, g.ID, clk.Now().Add(48*time.Hour))
+	_ = s.SetGiftDeadline(ctx, d.DB, g.ID, clk.Now().Add(72*time.Hour))
+	_ = s.OpenRegistration(ctx, d.DB, 111)
 	// Change gift deadline twice more.
-	_ = s.SetGiftDeadline(ctx, g.ID, clk.Now().Add(96*time.Hour))
-	_ = s.SetGiftDeadline(ctx, g.ID, clk.Now().Add(120*time.Hour))
+	_ = s.SetGiftDeadline(ctx, d.DB, g.ID, clk.Now().Add(96*time.Hour))
+	_ = s.SetGiftDeadline(ctx, d.DB, g.ID, clk.Now().Add(120*time.Hour))
 	var pending int
 	if err := d.QueryRow(`SELECT COUNT(*) FROM scheduled_events WHERE event_type='GIFT_REMINDER_24H' AND status='PENDING'`).Scan(&pending); err != nil {
 		t.Fatal(err)
@@ -262,20 +262,20 @@ func TestDeadlineChangeDoesNotDuplicateReminders(t *testing.T) {
 }
 
 func TestFinishAndCancelValidation(t *testing.T) {
-	s, clk, _ := newService(t)
+	s, clk, d := newService(t)
 	ctx := context.Background()
-	g, _ := s.CreateGame(ctx, 111, "")
+	g, _ := s.CreateGame(ctx, d.DB, 111, "")
 	// Cancel only for non-terminal states — fine here.
-	if err := s.Cancel(ctx, g.ID); err != nil {
+	if err := s.Cancel(ctx, d.DB, g.ID); err != nil {
 		t.Fatal(err)
 	}
 	// Finishing a CANCELLED game must fail.
-	if err := s.Finish(ctx, g.ID); err == nil {
+	if err := s.Finish(ctx, d.DB, g.ID); err == nil {
 		t.Error("finish of cancelled game must fail")
 	}
 	clk.Advance(time.Hour)
 	// A new game is possible after cancellation.
-	if _, err := s.CreateGame(ctx, 112, ""); err != nil {
+	if _, err := s.CreateGame(ctx, d.DB, 112, ""); err != nil {
 		t.Errorf("new game after cancel: %v", err)
 	}
 }

@@ -258,6 +258,25 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 	return h.Render(ctx, env.ChatID, "chat.queued", messages.ChatQueuedDTO{}, replyKeyboard(h.bundle.Get(), "back"))
 }
 
+// sendChatReply consumes reply free text bound to a message reference.
+func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelope, userID int64, replyID int64) error {
+	g, err := h.currentGame(ctx, tx)
+	if err != nil {
+		_ = session.ClearTxf(ctx, tx, userID)
+		return nil
+	}
+	p, found := h.participant(ctx, tx, userID, g.ID)
+	if !found {
+		_ = session.ClearTxf(ctx, tx, userID)
+		return nil
+	}
+	if _, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, &replyID); err != nil {
+		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
+	}
+	_ = session.ClearTxf(ctx, tx, userID)
+	return h.Render(ctx, env.ChatID, "chat.queued", messages.ChatQueuedDTO{}, replyKeyboard(h.bundle.Get(), "back"))
+}
+
 // showHistory renders recent conversation history for both channels.
 func (h *Hub) showHistory(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	g, err := h.currentGame(ctx, tx)

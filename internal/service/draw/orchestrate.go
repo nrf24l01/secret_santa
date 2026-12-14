@@ -13,6 +13,7 @@ import (
 	"santa/internal/clock"
 	"santa/internal/domain"
 	"santa/internal/logx"
+	"santa/internal/repository"
 	"santa/internal/worker"
 )
 
@@ -83,12 +84,12 @@ func NewService(d *sql.DB, clk clock.Clock, rnd Rander, admins []int64, log *slo
 }
 
 // FingerprintOf computes the current confirmation fingerprint.
-func (s *Service) FingerprintOf(ctx context.Context, gameID int64) (Fingerprint, error) {
-	g, err := s.loadGame(ctx, s.db, gameID)
+func (s *Service) FingerprintOf(ctx context.Context, q repository.DBTX, gameID int64) (Fingerprint, error) {
+	g, err := s.loadGame(ctx, q, gameID)
 	if err != nil {
 		return Fingerprint{}, err
 	}
-	roster, err := s.loadRoster(ctx, s.db, gameID)
+	roster, err := s.loadRoster(ctx, q, gameID)
 	if err != nil {
 		return Fingerprint{}, err
 	}
@@ -102,9 +103,7 @@ func (s *Service) FingerprintOf(ctx context.Context, gameID int64) (Fingerprint,
 	}, nil
 }
 
-func (s *Service) loadGame(ctx context.Context, q interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}, gameID int64) (gameRow, error) {
+func (s *Service) loadGame(ctx context.Context, q repository.DBTX, gameID int64) (gameRow, error) {
 	var g gameRow
 	err := q.QueryRowContext(ctx, `
 		SELECT id, status, COALESCE(gift_deadline,0), budget, timezone, roster_version, constraint_version, settings_version
@@ -116,9 +115,7 @@ func (s *Service) loadGame(ctx context.Context, q interface {
 	return g, nil
 }
 
-func (s *Service) loadRoster(ctx context.Context, q interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}, gameID int64) ([]participantRow, error) {
+func (s *Service) loadRoster(ctx context.Context, q repository.DBTX, gameID int64) ([]participantRow, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT p.id, p.user_id, u.telegram_id, u.display_name, COALESCE(u.username,'')
 		FROM participants p JOIN users u ON u.id=p.user_id
@@ -139,9 +136,7 @@ func (s *Service) loadRoster(ctx context.Context, q interface {
 }
 
 // buildRules constructs the legal-edge graph from persisted restrictions.
-func (s *Service) buildRules(ctx context.Context, q interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}, roster []participantRow) *Rules {
+func (s *Service) buildRules(ctx context.Context, q repository.DBTX, roster []participantRow) *Rules {
 	n := len(roster)
 	r := NewRules(n)
 	idx := make(map[int64]int, n)
@@ -213,11 +208,11 @@ func (s *Service) buildRules(ctx context.Context, q interface {
 }
 
 // StartGame runs the full draw with snapshot revalidation and atomic commit.
-func (s *Service) StartGame(ctx context.Context, fp Fingerprint) (Outcome, error) {
+func (s *Service) StartGame(ctx context.Context, q repository.DBTX, fp Fingerprint) (Outcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	snap, err := s.takeSnapshot(ctx, fp)
+	snap, err := s.takeSnapshot(ctx, q, fp)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -229,7 +224,7 @@ func (s *Service) StartGame(ctx context.Context, fp Fingerprint) (Outcome, error
 	start := time.Now()
 
 	// Solve outside any write transaction, bounded by the default budget.
-	rules := s.buildRules(ctx, s.db, snap.roster)
+	rules := s.buildRules(ctx, q, snap.roster)
 	budget := NewExpansionsBudget()
 	solver := NewSolver(ctx, rules, s.rnd, budget)
 	cycle, result, err := solver.Solve(len(snap.roster))
@@ -240,12 +235,12 @@ func (s *Service) StartGame(ctx context.Context, fp Fingerprint) (Outcome, error
 	s.log.Info("game.draw.completed", logx.Event("game.draw.completed"), logx.Component("game"),
 		slog.Int64("game_id", snap.game.id), slog.Int("count", len(snap.roster)), slog.Int64("duration_ms", duration.Milliseconds()))
 	if result != ResultOK {
-		if rerr := s.notifySuperAdminReview(ctx, snap.game.id); rerr != nil {
+		if rerr := s.notifySuperAdminReview(ctx, q, snap.game.id); rerr != nil {
 			s.log.Warn("outbox.failed", logx.Event("outbox.failed"), logx.Component("outbox"), slog.String("error_kind", logx.SafeErr(rerr)))
 		}
 		return Outcome{Result: resultString(result)}, nil
 	}
-	assignCount, err := s.commit(ctx, snap, cycle, rules)
+	assignCount, err := s.commit(ctx, q, snap, cycle, rules)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -264,8 +259,8 @@ func resultString(r Result) string {
 	return "OK"
 }
 
-func (s *Service) takeSnapshot(ctx context.Context, fp Fingerprint) (snapshot, error) {
-	g, err := s.loadGame(ctx, s.db, fp.GameID)
+func (s *Service) takeSnapshot(ctx context.Context, q repository.DBTX, fp Fingerprint) (snapshot, error) {
+	g, err := s.loadGame(ctx, q, fp.GameID)
 	if err != nil {
 		return snapshot{}, err
 	}
@@ -279,7 +274,7 @@ func (s *Service) takeSnapshot(ctx context.Context, fp Fingerprint) (snapshot, e
 	if g.giftDeadline != 0 && s.clk.Now().UnixMilli() >= g.giftDeadline {
 		return snapshot{}, fmt.Errorf("draw: the gift deadline has passed")
 	}
-	roster, err := s.loadRoster(ctx, s.db, fp.GameID)
+	roster, err := s.loadRoster(ctx, q, fp.GameID)
 	if err != nil {
 		return snapshot{}, err
 	}
@@ -290,12 +285,9 @@ func (s *Service) takeSnapshot(ctx context.Context, fp Fingerprint) (snapshot, e
 }
 
 // commit persists assignments atomically with full revalidation.
-func (s *Service) commit(ctx context.Context, snap snapshot, cycle []int, rules *Rules) (int, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
+func (s *Service) commit(ctx context.Context, q repository.DBTX, snap snapshot, cycle []int, rules *Rules) (int, error) {
+	// The caller owns the transaction; commit runs on it.
+	tx := q
 
 	// Recheck state and versions inside the write transaction.
 	g, err := s.loadGame(ctx, tx, snap.game.id)
@@ -419,16 +411,13 @@ func (s *Service) commit(ctx context.Context, snap snapshot, cycle []int, rules 
 		snap.game.id, fmt.Sprintf(`{"assignments":%d}`, count), now); err != nil {
 		return 0, err
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
 	return count, nil
 }
 
 // notifySuperAdminReview enqueues a private review notice (no assignment data).
-func (s *Service) notifySuperAdminReview(ctx context.Context, gameID int64) error {
+func (s *Service) notifySuperAdminReview(ctx context.Context, q repository.DBTX, gameID int64) error {
 	for _, adminID := range s.admins {
-		_, err := worker.Enqueue(ctx, s.db, worker.Notification{
+		_, err := worker.Enqueue(ctx, q, worker.Notification{
 			GameID: gameID, TelegramChatID: adminID, Type: "SUPERADMIN_REVIEW",
 			TemplateID:  "superadmin.draw_blocked",
 			Payload:     []byte(`{}`),
@@ -442,22 +431,22 @@ func (s *Service) notifySuperAdminReview(ctx context.Context, gameID int64) erro
 }
 
 // Preview validates feasibility without starting a draw; it never persists.
-func (s *Service) Preview(ctx context.Context, gameID int64) (string, string, error) {
-	g, err := s.loadGame(ctx, s.db, gameID)
+func (s *Service) Preview(ctx context.Context, q repository.DBTX, gameID int64) (string, string, error) {
+	g, err := s.loadGame(ctx, q, gameID)
 	if err != nil {
 		return "", "", err
 	}
 	if g.status != string(domain.StatusDraft) && g.status != string(domain.StatusRegistration) && g.status != string(domain.StatusWaiting) {
 		return "", "", fmt.Errorf("draw: preview is only possible before the draw")
 	}
-	roster, err := s.loadRoster(ctx, s.db, gameID)
+	roster, err := s.loadRoster(ctx, q, gameID)
 	if err != nil {
 		return "", "", err
 	}
 	if len(roster) < 3 {
 		return "INFEASIBLE", "участников меньше трёх", nil
 	}
-	rules := s.buildRules(ctx, s.db, roster)
+	rules := s.buildRules(ctx, q, roster)
 	budget := NewExpansionsBudget()
 	solver := NewSolver(ctx, rules, s.rnd, budget)
 	cycle, result, err := solver.Solve(len(roster))
