@@ -1,0 +1,221 @@
+// Package chat implements anonymous two-channel messaging.
+package chat
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"santa/internal/clock"
+	"santa/internal/domain"
+	"santa/internal/logx"
+	"santa/internal/repository"
+	"santa/internal/worker"
+)
+
+// MaxLength is the message size limit in Unicode code points.
+const MaxLength = 2000
+
+// RateLimit is the accepted outgoing message cap per rolling window.
+const RateLimit = 10
+
+// RateWindow is the rolling rate-limit window.
+const RateWindow = 60 * time.Second
+
+// Side selects a conversation channel for history.
+type Side string
+
+// Conversation sides.
+const (
+	SideFromSanta   Side = "from_santa"   // incoming channel (participant is receiver)
+	SideToRecipient Side = "to_recipient" // outgoing channel (participant is giver)
+)
+
+// HistoryItem is one rendered history entry.
+type HistoryItem struct {
+	Direction string // "to" or "from"
+	Text      string
+	ID        int64
+}
+
+// Service owns anonymous messaging.
+type Service struct {
+	db  *sql.DB
+	clk clock.Clock
+	log *slog.Logger
+}
+
+// NewService builds the chat service.
+func NewService(d *sql.DB, clk clock.Clock, log *slog.Logger) *Service {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Service{db: d, clk: clk, log: log}
+}
+
+// Send routes one anonymous message through the sender's assignment.
+// replyTo may be nil (fresh message) or an internal message ID the actor
+// received in the same conversation.
+func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipantID int64, text string, replyTo *int64) (int64, error) {
+	if len([]rune(text)) > MaxLength {
+		return 0, fmt.Errorf("chat: message exceeds %d characters", MaxLength)
+	}
+	if strings.TrimSpace(text) == "" {
+		return 0, fmt.Errorf("chat: message must not be empty")
+	}
+	// Rate limit across both channels, atomically (indexed timestamp scan).
+	windowStart := s.clk.Now().Add(-RateWindow).UnixMilli()
+	var sent int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM chat_messages
+		WHERE sender_participant_id=? AND created_at > ?`, senderParticipantID, windowStart).Scan(&sent); err != nil {
+		return 0, fmt.Errorf("chat: rate check: %w", err)
+	}
+	if sent >= RateLimit {
+		return 0, fmt.Errorf("chat: rate limit reached, try again later")
+	}
+	// Resolve the conversation and counterpart from the assignment.
+	var assignmentID, counterpartID int64
+	if replyTo != nil {
+		// The actor must have been the stored recipient of that message.
+		err := tx.QueryRowContext(ctx, `
+			SELECT m.assignment_id, m.sender_participant_id
+			FROM chat_messages m
+			JOIN assignments a ON a.id = m.assignment_id
+			JOIN games g ON g.id = a.game_id
+			WHERE m.id=? AND m.recipient_participant_id=? AND g.status='ACTIVE'`,
+			*replyTo, senderParticipantID).Scan(&assignmentID, &counterpartID)
+		if err != nil {
+			return 0, fmt.Errorf("chat: reply reference is not available to you")
+		}
+	} else {
+		// Fresh message: to the assigned recipient (outgoing channel).
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, receiver_id FROM assignments
+			WHERE giver_id=? AND game_id IN (SELECT id FROM games WHERE status='ACTIVE')`,
+			senderParticipantID).Scan(&assignmentID, &counterpartID)
+		if err != nil {
+			return 0, fmt.Errorf("chat: no active assignment")
+		}
+	}
+	// The game must still be active and before the gift deadline.
+	var status string
+	var giftDeadline int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT g.status, COALESCE(g.gift_deadline,0) FROM assignments a JOIN games g ON g.id=a.game_id WHERE a.id=?`,
+		assignmentID).Scan(&status, &giftDeadline); err != nil {
+		return 0, fmt.Errorf("chat: assignment: %w", err)
+	}
+	if domain.GameStatus(status) != domain.StatusActive {
+		return 0, fmt.Errorf("chat: messaging is only available in an active game")
+	}
+	if giftDeadline != 0 && s.clk.Now().UnixMilli() >= giftDeadline {
+		return 0, fmt.Errorf("chat: the gift deadline has passed")
+	}
+	// Endpoints must be distinct participants of the same assignment.
+	if counterpartID == senderParticipantID {
+		return 0, fmt.Errorf("chat: invalid conversation")
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM assignments WHERE id=? AND ((giver_id=? AND receiver_id=?) OR (giver_id=? AND receiver_id=?))`,
+		assignmentID, senderParticipantID, counterpartID, counterpartID, senderParticipantID).Scan(&n); err != nil || n == 0 {
+		return 0, fmt.Errorf("chat: conversation endpoints mismatch")
+	}
+	// Persist message and delivery event atomically.
+	now := s.clk.Now().UnixMilli()
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO chat_messages (assignment_id, sender_participant_id, recipient_participant_id, reply_to_id, content, created_at, delivery_state)
+		VALUES (?, ?, ?, ?, ?, ?, 'PENDING')`,
+		assignmentID, senderParticipantID, counterpartID, replyTo, text, now)
+	if err != nil {
+		return 0, fmt.Errorf("chat: save: %w", err)
+	}
+	msgID, _ := res.LastInsertId()
+	// Sender DTO carries the display name only.
+	var senderName string
+	_ = tx.QueryRowContext(ctx, `
+		SELECT u.display_name FROM participants p JOIN users u ON u.id=p.user_id WHERE p.id=?`,
+		senderParticipantID).Scan(&senderName)
+	// The sender is the counterpart's santa when the sender gives to the
+	// counterpart.
+	var giverOfCounterpart int64
+	_ = tx.QueryRowContext(ctx, `SELECT giver_id FROM assignments WHERE id=?`, assignmentID).Scan(&giverOfCounterpart)
+	templateID := "chat.incoming_from_recipient"
+	if giverOfCounterpart == senderParticipantID {
+		templateID = "chat.incoming_from_santa"
+	}
+	var counterpartChat int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT u.telegram_id FROM participants p JOIN users u ON u.id=p.user_id WHERE p.id=?`,
+		counterpartID).Scan(&counterpartChat); err != nil {
+		return 0, fmt.Errorf("chat: counterpart: %w", err)
+	}
+	payload, _ := json.Marshal(map[string]any{"Text": text, "SenderName": senderName})
+	streamKey := fmt.Sprintf("chat_%d", assignmentID)
+	var maxSeq sql.NullInt64
+	_ = tx.QueryRowContext(ctx, `SELECT MAX(sequence) FROM notifications WHERE stream_key=?`, streamKey).Scan(&maxSeq)
+	if _, err := worker.Enqueue(ctx, tx, worker.Notification{
+		GameID: 0, TelegramChatID: counterpartChat, Type: "CHAT", TemplateID: templateID,
+		Payload: payload, Idempotency: fmt.Sprintf("chat_%d_%d", assignmentID, msgID),
+		StreamKey: streamKey, Sequence: maxSeq.Int64 + 1,
+	}); err != nil {
+		return 0, fmt.Errorf("chat: enqueue: %w", err)
+	}
+	s.log.Debug("chat.queued", logx.Event("chat.queued"), logx.Component("chat"))
+	return msgID, nil
+}
+
+// History returns one conversation channel chronologically.
+func (s *Service) History(ctx context.Context, tx repository.DBTX, participantID int64, side Side) ([]HistoryItem, error) {
+	query := `
+		SELECT m.id, m.content, m.sender_participant_id
+		FROM chat_messages m
+		JOIN assignments a ON a.id = m.assignment_id
+		JOIN games g ON g.id = a.game_id
+		WHERE g.status IN ('ACTIVE','FINISHED') AND %s
+		ORDER BY m.created_at ASC LIMIT 50`
+	var cond string
+	switch side {
+	case SideFromSanta:
+		cond = "m.recipient_participant_id = ?"
+	case SideToRecipient:
+		cond = "m.sender_participant_id = ?"
+	default:
+		return nil, fmt.Errorf("chat: unknown conversation side")
+	}
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(query, cond), participantID)
+	if err != nil {
+		return nil, fmt.Errorf("chat: history: %w", err)
+	}
+	defer rows.Close()
+	var out []HistoryItem
+	for rows.Next() {
+		var h HistoryItem
+		var senderID int64
+		if err := rows.Scan(&h.ID, &h.Text, &senderID); err != nil {
+			return nil, err
+		}
+		if senderID == participantID {
+			h.Direction = "to"
+		} else {
+			h.Direction = "from"
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// MarkDelivered records delivery state of one message.
+func (s *Service) MarkDelivered(ctx context.Context, q repository.DBTX, messageID int64, ok bool) error {
+	state := "SENT"
+	if !ok {
+		state = "FAILED"
+	}
+	_, err := q.ExecContext(ctx, `UPDATE chat_messages SET delivery_state=?, delivered_at=? WHERE id=?`, state, s.clk.Now().UnixMilli(), messageID)
+	return err
+}
