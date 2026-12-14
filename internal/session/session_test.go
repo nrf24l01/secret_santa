@@ -28,9 +28,13 @@ func seedUser(t *testing.T, d *sql.DB, id int64) {
 	}
 }
 
-// seedUser2 is the non-test-target variant used in reopen tests.
-func seedUser2(d *db.DB, id int64) {
-	_, _ = d.Exec(`INSERT INTO users (telegram_id, display_name, created_at, updated_at) VALUES (?, 'u', 1, 1)`, id)
+func seedUser2(d *db.DB, telegramID int64) int64 {
+	res, err := d.Exec(`INSERT INTO users (telegram_id, display_name, created_at, updated_at) VALUES (?, 'u', 1, 1)`, telegramID)
+	if err != nil {
+		panic(err)
+	}
+	id, _ := res.LastInsertId()
+	return id
 }
 
 func TestSetGetClear(t *testing.T) {
@@ -88,8 +92,10 @@ func TestSessionPersistsAcrossReopen(t *testing.T) {
 	}
 	clk := clock.NewFake(time.Now())
 	s := NewStore(d.DB, clk)
-	seedUser2(d, 7)
-	_ = s.Set(t.Context(), 7, StateAdminAwaitingBroadcast, "текст", 3)
+	uid := seedUser2(d, 7)
+	if err := s.Set(t.Context(), uid, StateAdminAwaitingBroadcast, "текст", 3); err != nil {
+		t.Fatal(err)
+	}
 	d.Close()
 
 	d2, err := db.Open(dir, nil)
@@ -98,7 +104,7 @@ func TestSessionPersistsAcrossReopen(t *testing.T) {
 	}
 	defer d2.Close()
 	s2 := NewStore(d2.DB, clk)
-	got, err := s2.Get(t.Context(), 7)
+	got, err := s2.Get(t.Context(), uid)
 	if err != nil {
 		t.Fatal(err)
 	}
