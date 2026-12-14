@@ -107,8 +107,10 @@ func (c *Client) endpoint(method string) string {
 }
 
 // SendMessage sends an HTML message, splitting long content into parts.
-func (c *Client) SendMessage(ctx context.Context, chatID int64, html string, kb InlineKeyboard) error {
+// It returns the Telegram message ID of the last part.
+func (c *Client) SendMessage(ctx context.Context, chatID int64, html string, kb InlineKeyboard) (int64, error) {
 	parts := SplitHTML(html, maxMessageLen)
+	var lastID int64
 	for i, part := range parts {
 		params := &bot.SendMessageParams{
 			ChatID:             chatID,
@@ -127,11 +129,15 @@ func (c *Client) SendMessage(ctx context.Context, chatID int64, html string, kb 
 			}
 			params.ReplyMarkup = models.InlineKeyboardMarkup{InlineKeyboard: rows}
 		}
-		if _, err := c.api.SendMessage(ctx, params); err != nil {
-			return fmt.Errorf("telegram: send: %w", err)
+		msg, err := c.api.SendMessage(ctx, params)
+		if err != nil {
+			return lastID, fmt.Errorf("telegram: send: %w", err)
+		}
+		if msg != nil {
+			lastID = int64(msg.ID)
 		}
 	}
-	return nil
+	return lastID, nil
 }
 
 // AnswerCallback answers a callback query.

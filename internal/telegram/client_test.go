@@ -32,8 +32,7 @@ func TestSendMessageBuildsCustomAPIPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = c.SendMessage(context.Background(), 42, "привет", nil)
-	if err != nil {
+	if _, err = c.SendMessage(context.Background(), 42, "привет", nil); err != nil {
 		t.Fatal(err)
 	}
 	if gotPath != "/botSECRET-TOKEN/sendMessage" {
@@ -47,7 +46,7 @@ func TestSendMessageErrorHidesToken(t *testing.T) {
 		fmt.Fprint(w, `{"ok":false,"description":"internal error"}`)
 	})
 	c, _ := New("SECRET-TOKEN", srv.URL, nil)
-	err := c.SendMessage(context.Background(), 42, "привет", nil)
+	_, err := c.SendMessage(context.Background(), 42, "привет", nil)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -67,7 +66,7 @@ func TestLongMessageSplits(t *testing.T) {
 	})
 	c, _ := New("T", srv.URL, nil)
 	long := strings.Repeat("строка\n", 700) // 4900 chars
-	if err := c.SendMessage(context.Background(), 42, long, nil); err != nil {
+	if _, err := c.SendMessage(context.Background(), 42, long, nil); err != nil {
 		t.Fatal(err)
 	}
 	if calls < 2 {
