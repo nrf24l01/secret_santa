@@ -33,10 +33,9 @@ func loadTimezone(name string) (*time.Location, error) {
 func requiredButtonIDs() []string {
 	return []string{
 		"join", "decline", "skip",
-		"chat_recipient", "chat_santa", "chat_reply", "chat_history",
+		"chat_recipient", "chat_santa", "chat_reply",
 		"my_wishes", "edit_wishes", "recipient_wishes", "all_wishes", "delete_wishes",
 		"confirm", "cancel", "back", "main_menu",
-		"gift_ready", "gift_not_ready",
 		"withdraw",
 	}
 }

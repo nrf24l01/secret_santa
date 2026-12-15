@@ -31,11 +31,15 @@ type Notification struct {
 	Sequence       int64
 	ReplyRef       int64 // internal reference (e.g. chat_messages.id) for delivery state
 	Keyboard       telegram.InlineKeyboard
+	PhotoFileID    string // Telegram file ID when the notification carries an image
 }
 
 // Sender delivers rendered messages and returns the Telegram message ID.
 type Sender interface {
 	SendMessage(ctx context.Context, chatID int64, html string, kb telegram.InlineKeyboard) (int64, error)
+	// SendPhoto delivers an image by Telegram file ID with an optional
+	// HTML caption; empty caption sends the image alone.
+	SendPhoto(ctx context.Context, chatID int64, fileID, caption string, kb telegram.InlineKeyboard) (int64, error)
 }
 
 // RenderFunc renders a stored payload snapshot through the trusted bundle.
@@ -43,15 +47,16 @@ type RenderFunc func(ctx context.Context, templateID string, payload json.RawMes
 
 // claimRecord is one claimed notification row.
 type claimRecord struct {
-	id         int64
-	chatID     int64
-	templateID string
-	payload    string
-	streamKey  *string
-	sequence   *int64
-	gameID     int64
-	replyRef   int64
-	keyboard   string
+	id          int64
+	chatID      int64
+	templateID  string
+	payload     string
+	streamKey   *string
+	sequence    *int64
+	gameID      int64
+	replyRef    int64
+	keyboard    string
+	photoFileID string
 }
 
 // Outbox delivers queued notifications with retries and stream ordering.
@@ -119,10 +124,10 @@ func Enqueue(ctx context.Context, tx Enqueuer, n Notification) (int64, error) {
 	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO notifications
-			(game_id, telegram_chat_id, type, template_id, payload, idempotency_key, stream_key, sequence, status, created_at, updated_at, keyboard, reply_ref)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)
+			(game_id, telegram_chat_id, type, template_id, payload, idempotency_key, stream_key, sequence, status, created_at, updated_at, keyboard, reply_ref, photo_file_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)
 		ON CONFLICT (idempotency_key) DO NOTHING`,
-		n.GameID, n.TelegramChatID, n.Type, n.TemplateID, string(n.Payload), n.Idempotency, n.StreamKey, n.Sequence, now, now, string(kbJSON), n.ReplyRef)
+		n.GameID, n.TelegramChatID, n.Type, n.TemplateID, string(n.Payload), n.Idempotency, n.StreamKey, n.Sequence, now, now, string(kbJSON), n.ReplyRef, n.PhotoFileID)
 	if err != nil {
 		return 0, fmt.Errorf("outbox: enqueue: %w", err)
 	}
@@ -161,7 +166,7 @@ func (o *Outbox) Run(ctx context.Context) {
 func (o *Outbox) ProcessOnce(ctx context.Context) error {
 	now := o.clk.Now().UnixMilli()
 	rows, err := o.db.QueryContext(ctx, `
-		SELECT id, telegram_chat_id, template_id, payload, stream_key, sequence, game_id, COALESCE(reply_ref,0), keyboard
+		SELECT id, telegram_chat_id, template_id, payload, stream_key, sequence, game_id, COALESCE(reply_ref,0), keyboard, COALESCE(photo_file_id,'')
 		FROM notifications
 		WHERE (status = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
 		   OR (status = 'PROCESSING' AND lease_until IS NOT NULL AND lease_until <= ?)
@@ -174,7 +179,7 @@ func (o *Outbox) ProcessOnce(ctx context.Context) error {
 		defer rows.Close()
 		for rows.Next() {
 			var c claimRecord
-			if err := rows.Scan(&c.id, &c.chatID, &c.templateID, &c.payload, &c.streamKey, &c.sequence, &c.gameID, &c.replyRef, &c.keyboard); err != nil {
+			if err := rows.Scan(&c.id, &c.chatID, &c.templateID, &c.payload, &c.streamKey, &c.sequence, &c.gameID, &c.replyRef, &c.keyboard, &c.photoFileID); err != nil {
 				return fmt.Errorf("outbox: scan: %w", err)
 			}
 			batch = append(batch, c)
@@ -242,7 +247,13 @@ func (o *Outbox) deliver(ctx context.Context, c claimRecord) {
 		_ = json.Unmarshal([]byte(c.keyboard), &kb)
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	msgID, sendErr := o.sender.SendMessage(sendCtx, c.chatID, html, kb)
+	var msgID int64
+	var sendErr error
+	if c.photoFileID != "" {
+		msgID, sendErr = o.sender.SendPhoto(sendCtx, c.chatID, c.photoFileID, html, kb)
+	} else {
+		msgID, sendErr = o.sender.SendMessage(sendCtx, c.chatID, html, kb)
+	}
 	cancel()
 	// Record chat delivery state for anonymous messages.
 	if o.onDelivered != nil && c.replyRef != 0 {

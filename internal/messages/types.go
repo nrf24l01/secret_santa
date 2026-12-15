@@ -90,21 +90,12 @@ type ChatComposeDTO struct {
 
 // ChatIncomingDTO renders an incoming anonymous message. The sender DTO
 // carries the display name only — never IDs, usernames, or links.
+// PhotoFileID is non-empty when the message carries an image; the renderer
+// uses the trusted photoTemplate instead of embedding the ID in text.
 type ChatIncomingDTO struct {
-	Text       string
-	SenderName string
-}
-
-// ChatHistoryDTO renders one page of a conversation.
-type ChatHistoryDTO struct {
-	Messages []ChatHistoryItem
-	HasMore  bool
-}
-
-// ChatHistoryItem is one rendered message in history.
-type ChatHistoryItem struct {
-	Direction string // "to" or "from"
-	Text      string
+	Text        string
+	SenderName  string
+	PhotoFileID string
 }
 
 // ChatQueuedDTO acknowledges queueing.

@@ -30,6 +30,7 @@ type Envelope struct {
 	ChatID       int64
 	From         User
 	Text         string
+	PhotoFileID  string // largest photo variant when the message carries an image
 	CallbackID   string
 	CallbackData string
 }
@@ -122,11 +123,12 @@ func envelope(u models.Update) Envelope {
 	switch {
 	case u.Message != nil:
 		return Envelope{
-			UpdateID: u.ID,
-			Type:     "message",
-			ChatID:   u.Message.Chat.ID,
-			From:     toUser(u.Message.From),
-			Text:     u.Message.Text,
+			UpdateID:    u.ID,
+			Type:        "message",
+			ChatID:      u.Message.Chat.ID,
+			From:        toUser(u.Message.From),
+			Text:        u.Message.Text,
+			PhotoFileID: largestPhotoID(u.Message.Photo),
 		}
 	case u.CallbackQuery != nil:
 		chatID := int64(0)
@@ -144,6 +146,17 @@ func envelope(u models.Update) Envelope {
 	default:
 		return Envelope{UpdateID: u.ID}
 	}
+}
+
+// largestPhotoID returns the file ID of the largest photo variant.
+func largestPhotoID(photos []models.PhotoSize) string {
+	var best models.PhotoSize
+	for _, ps := range photos {
+		if ps.Width*ps.Height >= best.Width*best.Height {
+			best = ps
+		}
+	}
+	return best.FileID
 }
 
 func toUser(u *models.User) User {

@@ -141,6 +141,36 @@ func (c *Client) SendMessage(ctx context.Context, chatID int64, html string, kb 
 	return lastID, nil
 }
 
+// SendPhoto sends an image identified by a Telegram file ID with an
+// optional HTML caption (may be empty).
+func (c *Client) SendPhoto(ctx context.Context, chatID int64, fileID, caption string, kb InlineKeyboard) (int64, error) {
+	params := &bot.SendPhotoParams{
+		ChatID:    chatID,
+		Photo:     &models.InputFileString{Data: fileID},
+		Caption:   caption,
+		ParseMode: models.ParseModeHTML,
+	}
+	if kb != nil {
+		rows := make([][]models.InlineKeyboardButton, 0, len(kb))
+		for _, row := range kb {
+			buttons := make([]models.InlineKeyboardButton, 0, len(row))
+			for _, b := range row {
+				buttons = append(buttons, models.InlineKeyboardButton{Text: b.Text, CallbackData: b.Data})
+			}
+			rows = append(rows, buttons)
+		}
+		params.ReplyMarkup = models.InlineKeyboardMarkup{InlineKeyboard: rows}
+	}
+	msg, err := c.api.SendPhoto(ctx, params)
+	if err != nil {
+		return 0, fmt.Errorf("telegram: send photo: %w", err)
+	}
+	if msg == nil {
+		return 0, nil
+	}
+	return int64(msg.ID), nil
+}
+
 // AnswerCallback answers a callback query.
 func (c *Client) AnswerCallback(ctx context.Context, callbackID, text string) error {
 	_, err := c.api.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{

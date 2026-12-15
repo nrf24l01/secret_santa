@@ -105,16 +105,12 @@ func (h *Hub) callback(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return h.startChatCompose(ctx, tx, env, userID, false)
 	case data == "chat:to_santa":
 		return h.startChatCompose(ctx, tx, env, userID, true)
-	case data == "chat:history":
-		return h.showHistory(ctx, tx, env, userID)
 	case strings.HasPrefix(data, "chat:reply:"):
 		replyID := atoi64(strings.TrimPrefix(data, "chat:reply:"))
 		if err := h.sessions.SetTxf(ctx, tx, userID, sessionAwaitingChatReply, fmt.Sprint(replyID), 0); err != nil {
 			return err
 		}
 		return h.RenderText(ctx, env.ChatID, "Введите ответ:", replyKeyboard(h.bundle.Get(), "cancel"))
-	case data == "gift:ready":
-		return h.toggleReady(ctx, tx, env, userID)
 	case strings.HasPrefix(data, "adm:"):
 		if !isAdmin(h, env.From.ID) {
 			return nil
@@ -319,7 +315,7 @@ func adminDashboardKeyboard(b *messages.Bundle, status domain.GameStatus) telegr
 // adminParticipants renders the paginated participant list.
 func (h *Hub) adminParticipants(ctx context.Context, tx repository.DBTX, env Envelope, gameID int64) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT p.id, u.display_name, COALESCE(u.username,''), u.telegram_id, p.status, p.gift_ready, COALESCE(p.registered_at,0)
+		SELECT p.id, u.display_name, COALESCE(u.username,''), u.telegram_id, p.status, COALESCE(p.registered_at,0)
 		FROM participants p JOIN users u ON u.id=p.user_id
 		WHERE p.game_id=? ORDER BY p.registered_at, p.id LIMIT 10`, gameID)
 	if err != nil {
@@ -332,20 +328,15 @@ func (h *Hub) adminParticipants(ctx context.Context, tx repository.DBTX, env Env
 		var id int64
 		var name, username, status string
 		var tgID int64
-		var ready int
 		var regAt int64
-		if err := rows.Scan(&id, &name, &username, &tgID, &status, &ready, &regAt); err != nil {
+		if err := rows.Scan(&id, &name, &username, &tgID, &status, &regAt); err != nil {
 			return err
 		}
 		line := escapeErr(name)
 		if username != "" {
 			line += " (@" + escapeErr(username) + ")"
 		}
-		fmt.Fprintf(&b, "%s — %s", line, participantStatusLabel(domain.ParticipantStatus(status)))
-		if ready == 1 {
-			b.WriteString(", подарок готов")
-		}
-		fmt.Fprintf(&b, "\n")
+		fmt.Fprintf(&b, "%s — %s\n", line, participantStatusLabel(domain.ParticipantStatus(status)))
 	}
 	kb := telegram.InlineKeyboard{{{Text: h.bundle.Get().Button("back"), Data: "adm:dashboard"}}}
 	return h.RenderText(ctx, env.ChatID, b.String(), kb)

@@ -251,7 +251,7 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 	if toSanta {
 		target = chat.TargetSanta
 	}
-	msgID, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, target, replyTo)
+	msgID, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, target, env.PhotoFileID, replyTo)
 	if err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
@@ -272,52 +272,11 @@ func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelop
 		_ = session.ClearTxf(ctx, tx, userID)
 		return nil
 	}
-	if _, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, chat.TargetSanta, &replyID); err != nil {
+	if _, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, chat.TargetSanta, env.PhotoFileID, &replyID); err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
 	return h.Render(ctx, env.ChatID, "chat.queued", messages.ChatQueuedDTO{}, nil)
-}
-
-// showHistory renders recent conversation history for both channels.
-func (h *Hub) showHistory(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		return nil
-	}
-	p, found := h.participant(ctx, tx, userID, g.ID)
-	if !found {
-		return nil
-	}
-	fromSanta, _ := h.chatSvc.History(ctx, tx, p.id, chat.SideFromSanta)
-	toRecipient, _ := h.chatSvc.History(ctx, tx, p.id, chat.SideToRecipient)
-	all := append(fromSanta, toRecipient...)
-	dto := messages.ChatHistoryDTO{Messages: historyDTO(all)}
-	return h.Render(ctx, env.ChatID, "chat.history", dto, nil)
-}
-
-func historyDTO(items []chat.HistoryItem) []messages.ChatHistoryItem {
-	out := make([]messages.ChatHistoryItem, 0, len(items))
-	for _, it := range items {
-		out = append(out, messages.ChatHistoryItem{Direction: it.Direction, Text: it.Text})
-	}
-	return out
-}
-
-// toggleReady flips the gift-ready status.
-func (h *Hub) toggleReady(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		return nil
-	}
-	p, found := h.participant(ctx, tx, userID, g.ID)
-	if !found {
-		return nil
-	}
-	if err := h.giftSvc.SetReady(ctx, tx, p.id, !p.giftReady); err != nil {
-		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
-	}
-	return h.showMenu(ctx, tx, env, userID)
 }
 
 // showStatus renders game status for participants.

@@ -1,3 +1,3 @@
 <b>Сообщение от Тайного Санты</b>
 
-{{ escape .Text }}
+{{ if .Text }}{{ escape .Text }}{{ end }}

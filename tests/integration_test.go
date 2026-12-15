@@ -193,16 +193,19 @@ func TestFullLifecycle(t *testing.T) {
 		t.Fatalf("wishlist notifications = %d, want 1", wlNotifs)
 	}
 
-	// Gift readiness toggle.
-	if err := hub2.HandleEnvelope(ctx, cb(100, "gift:ready", 100)); err != nil {
+	// Photo message through the anonymous channel.
+	if err := hub2.HandleEnvelope(ctx, cb(100, "chat:to_recipient", 100)); err != nil {
 		t.Fatal(err)
 	}
-	var ready int
-	if err := d2.QueryRow(`SELECT COUNT(*) FROM participants WHERE gift_ready=1`).Scan(&ready); err != nil {
+	if err := hub2.HandleEnvelope(ctx, telegram.Envelope{ChatID: 100, Type: "message", Text: "фото", PhotoFileID: "AgAC-test-photo", From: telegram.User{ID: 100, DisplayName: "Юзер100"}}); err != nil {
 		t.Fatal(err)
 	}
-	if ready != 1 {
-		t.Fatalf("ready = %d, want 1", ready)
+	var photoID string
+	if err := d2.QueryRow(`SELECT photo_file_id FROM chat_messages ORDER BY id DESC LIMIT 1`).Scan(&photoID); err != nil {
+		t.Fatal(err)
+	}
+	if photoID != "AgAC-test-photo" {
+		t.Fatalf("photo not stored: %q", photoID)
 	}
 
 	// Finish the game.

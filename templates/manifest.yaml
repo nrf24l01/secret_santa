@@ -6,7 +6,6 @@ buttons:
   chat_recipient: "Написать получателю"
   chat_santa: "Написать Тайному Санте"
   chat_reply: "Ответить"
-  chat_history: "Переписки"
   my_wishes: "Мои пожелания"
   edit_wishes: "Изменить пожелания"
   recipient_wishes: "Пожелания получателя"
@@ -16,8 +15,6 @@ buttons:
   cancel: "Отмена"
   back: "Назад"
   main_menu: "Главное меню"
-  gift_ready: "Подарок готов"
-  gift_not_ready: "Подарок ещё не готов"
   withdraw: "Отказаться от участия"
 commands:
   start: "Открыть меню"
@@ -80,7 +77,6 @@ templates:
   admin.participant_left: ru/admin/participant_left.tmpl
   chat.incoming_from_santa: ru/chat/incoming_from_santa.tmpl
   chat.incoming_from_recipient: ru/chat/incoming_from_recipient.tmpl
-  chat.history: ru/chat/history.tmpl
   chat.queued: ru/chat/queued.tmpl
   superadmin.draw_blocked: ru/superadmin/draw_blocked.tmpl
   superadmin.feasible: ru/superadmin/feasible.tmpl

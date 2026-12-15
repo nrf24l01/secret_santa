@@ -47,9 +47,10 @@ const (
 
 // HistoryItem is one rendered history entry.
 type HistoryItem struct {
-	Direction string // "to" or "from"
-	Text      string
-	ID        int64
+	Direction   string // "to" or "from"
+	Text        string
+	PhotoFileID string // non-empty marks a photo message
+	ID          int64
 }
 
 // Service owns anonymous messaging.
@@ -69,12 +70,13 @@ func NewService(d *sql.DB, clk clock.Clock, log *slog.Logger) *Service {
 
 // Send routes one anonymous message through the sender's assignment.
 // replyTo may be nil (fresh message) or an internal message ID the actor
-// received in the same conversation.
-func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipantID int64, text string, target Target, replyTo *int64) (int64, error) {
+// received in the same conversation. photoFileID is an optional Telegram
+// file ID of the image to attach (empty = text-only message).
+func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipantID int64, text string, target Target, photoFileID string, replyTo *int64) (int64, error) {
 	if len([]rune(text)) > MaxLength {
 		return 0, fmt.Errorf("chat: message exceeds %d characters", MaxLength)
 	}
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" && photoFileID == "" {
 		return 0, fmt.Errorf("chat: message must not be empty")
 	}
 	// Rate limit across both channels, atomically (indexed timestamp scan).
@@ -146,9 +148,9 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	// Persist message and delivery event atomically.
 	now := s.clk.Now().UnixMilli()
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO chat_messages (assignment_id, sender_participant_id, recipient_participant_id, reply_to_id, content, created_at, delivery_state)
-		VALUES (?, ?, ?, ?, ?, ?, 'PENDING')`,
-		assignmentID, senderParticipantID, counterpartID, replyTo, text, now)
+		INSERT INTO chat_messages (assignment_id, sender_participant_id, recipient_participant_id, reply_to_id, content, photo_file_id, created_at, delivery_state)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+		assignmentID, senderParticipantID, counterpartID, replyTo, text, photoFileID, now)
 	if err != nil {
 		return 0, fmt.Errorf("chat: save: %w", err)
 	}
@@ -167,10 +169,10 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	// name (spec section 9.2). In the other direction the display name is
 	// the only identifying field.
 	templateID := "chat.incoming_from_recipient"
-	payload := map[string]any{"Text": text, "SenderName": senderName}
+	payload := map[string]any{"Text": text, "SenderName": senderName, "PhotoFileID": photoFileID}
 	if giverOfCounterpart == senderParticipantID {
 		templateID = "chat.incoming_from_santa"
-		payload = map[string]any{"Text": text}
+		payload = map[string]any{"Text": text, "PhotoFileID": photoFileID}
 	}
 	var counterpartChat int64
 	if err := tx.QueryRowContext(ctx, `
@@ -187,8 +189,9 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 		GameID: gameID, TelegramChatID: counterpartChat, Type: "CHAT", TemplateID: templateID,
 		Payload: payloadJSON, Idempotency: fmt.Sprintf("chat_%d_%d", assignmentID, msgID),
 		StreamKey: streamKey, Sequence: maxSeq.Int64 + 1,
-		ReplyRef: msgID,
-		Keyboard: kb,
+		ReplyRef:    msgID,
+		Keyboard:    kb,
+		PhotoFileID: photoFileID,
 	}); err != nil {
 		return 0, fmt.Errorf("chat: enqueue: %w", err)
 	}
@@ -199,7 +202,7 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 // History returns one conversation channel chronologically.
 func (s *Service) History(ctx context.Context, tx repository.DBTX, participantID int64, side Side) ([]HistoryItem, error) {
 	query := `
-		SELECT m.id, m.content, m.sender_participant_id
+		SELECT m.id, m.content, m.sender_participant_id, COALESCE(m.photo_file_id,'')
 		FROM chat_messages m
 		JOIN assignments a ON a.id = m.assignment_id
 		JOIN games g ON g.id = a.game_id
@@ -223,7 +226,7 @@ func (s *Service) History(ctx context.Context, tx repository.DBTX, participantID
 	for rows.Next() {
 		var h HistoryItem
 		var senderID int64
-		if err := rows.Scan(&h.ID, &h.Text, &senderID); err != nil {
+		if err := rows.Scan(&h.ID, &h.Text, &senderID, &h.PhotoFileID); err != nil {
 			return nil, err
 		}
 		if senderID == participantID {

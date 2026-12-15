@@ -300,7 +300,7 @@ func enqueueTo(ctx context.Context, d interface {
 	var kb telegram.InlineKeyboard
 	switch templateID {
 	case "reminders.gift_deadline":
-		kb = worker.KB([]telegram.Button{{Text: "Подарок готов", Data: "gift:ready"}}, []telegram.Button{{Text: "Мои пожелания", Data: "btn:my_wishes"}})
+		kb = worker.KB([]telegram.Button{{Text: "Мои пожелания", Data: "btn:my_wishes"}})
 	case "reminders.registration", "game.closed", "game.finished_notice", "game.cancelled_notice":
 		kb = worker.KB([]telegram.Button{{Text: "Главное меню", Data: "btn:main_menu"}})
 	}

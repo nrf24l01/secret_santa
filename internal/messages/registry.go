@@ -8,7 +8,7 @@ var requiredTemplateIDs = []string{
 	"game.deadline_changed", "game.closed", "game.finished_notice", "game.cancelled_notice",
 	"wishlist.current", "wishlist.changed", "wishlist.added", "wishlist.removed", "wishlist.resync",
 	"chat.compose", "chat.incoming_from_santa", "chat.incoming_from_recipient",
-	"chat.history", "chat.queued", "chat.sent", "chat.delivery_failed",
+	"chat.queued", "chat.sent", "chat.delivery_failed",
 	"admin.participant_joined", "admin.participant_rejoined", "admin.participant_left",
 	"admin.draw_result", "admin.broadcast",
 	"superadmin.draw_blocked", "superadmin.feasible", "superadmin.infeasible", "superadmin.search_limit",
@@ -46,7 +46,6 @@ func registryFixtures() map[string][]any {
 				GiftDeadline:      1000000,
 				Timezone:          "UTC",
 				HasRecipient:      true,
-				GiftReady:         true,
 			},
 		},
 		"game.waiting": {
@@ -118,14 +117,12 @@ func registryFixtures() map[string][]any {
 		"chat.incoming_from_santa": {
 			ChatIncomingDTO{},
 			ChatIncomingDTO{Text: "Какой размер?", SenderName: "Александр"},
+			ChatIncomingDTO{Text: "Смотри", SenderName: "Александр", PhotoFileID: "AgACAgIAAx"},
 		},
 		"chat.incoming_from_recipient": {
 			ChatIncomingDTO{},
 			ChatIncomingDTO{Text: "Обычно L", SenderName: "Александр"},
-		},
-		"chat.history": {
-			ChatHistoryDTO{},
-			ChatHistoryDTO{Messages: []ChatHistoryItem{{Direction: "to", Text: "Привет"}}, HasMore: true},
+			ChatIncomingDTO{Text: "", SenderName: "Александр", PhotoFileID: "AgACAgIAAx"},
 		},
 		"chat.queued":          {ChatQueuedDTO{}},
 		"chat.sent":            {ChatSentDTO{}},
