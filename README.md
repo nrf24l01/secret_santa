@@ -105,6 +105,27 @@ go build ./cmd/bot
 Environment overrides: `SANTA_CONFIG` (default `config.yaml`),
 `SANTA_TEMPLATES` (default `templates/`), `SANTA_DB` (default `data/santa.db`).
 
+## CI/CD
+
+`.github/workflows/ci.yml` runs on every push to `main`, on pull requests
+targeting `main`, and manually via `workflow_dispatch`:
+
+1. **Test** — gofmt check, build, vet, `go test ./...`, `go test -race ./...`, compose validation.
+2. **Build and push** (push/manual only, after tests pass) — the image is
+   published to GHCR as
+   [`ghcr.io/nrf24l01/secret_santa`](https://github.com/nrf24l01?tab=packages)
+   with a moving `latest` tag and an immutable `<short-sha>` tag for
+   rollback. PR runs never publish.
+
+To deploy a specific commit, reference its SHA tag in `compose.yaml`:
+
+```yaml
+services:
+  santa:
+    image: ghcr.io/nrf24l01/secret_santa:<short-sha>
+```
+
+
 ## Limitations
 
 - The constrained solver (with allowlists) is randomized and bounded
