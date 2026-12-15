@@ -45,7 +45,7 @@ func requiredCommandIDs() []string {
 	return []string{
 		// user
 		"start", "join", "leave", "wish", "my_wish", "recipient", "ask", "santa",
-		"chats", "status", "ready", "cancel", "help",
+		"status", "cancel", "help",
 		// admin
 		"admin", "create_game", "settings", "open_registration", "close_registration",
 		"extend_registration", "users", "kick", "stats", "start_game", "broadcast",

@@ -236,7 +236,6 @@ func (h *Hub) adminDashboard(ctx context.Context, tx repository.DBTX, env Envelo
 		kb := telegram.InlineKeyboard{{{Text: h.bundle.Get().Button("confirm"), Data: "adm:create_game"}}}
 		return h.RenderText(ctx, env.ChatID, "Сейчас игры нет. Создать?", kb)
 	}
-	stats, _ := h.giftSvc.Stats(ctx, tx, g.ID)
 	var b strings.Builder
 	fmt.Fprintf(&b, "<b>%s</b>\n\n", escapeErr(g.Title))
 	fmt.Fprintf(&b, "Статус: %s\n", statusLabel(g.Status))
@@ -246,10 +245,9 @@ func (h *Hub) adminDashboard(ctx context.Context, tx repository.DBTX, env Envelo
 	if g.GiftDeadline != 0 {
 		fmt.Fprintf(&b, "Вручение до %s.\n", h.formatDate(g.GiftDeadline, g.Timezone))
 	}
-	fmt.Fprintf(&b, "Участников: %d", stats.Participants)
-	if g.Status == domain.StatusActive {
-		fmt.Fprintf(&b, ", подарок готов: %d", stats.Ready)
-	}
+	var regCount int
+	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM participants WHERE game_id=? AND status=?`, g.ID, domain.PartRegistered).Scan(&regCount)
+	fmt.Fprintf(&b, "Участников: %d", regCount)
 	b.WriteString("\n")
 	kb := adminDashboardKeyboard(h.bundle.Get(), g.Status)
 	return h.RenderText(ctx, env.ChatID, b.String(), kb)

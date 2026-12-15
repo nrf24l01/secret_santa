@@ -298,7 +298,7 @@ func (h *Hub) CommandSets() []commandSet {
 		return nil
 	}
 	var userCmds []telegramCmd
-	for _, id := range []string{"start", "join", "leave", "wish", "my_wish", "recipient", "ask", "santa", "chats", "status", "ready", "cancel", "help"} {
+	for _, id := range []string{"start", "join", "leave", "wish", "my_wish", "recipient", "ask", "santa", "status", "cancel", "help"} {
 		userCmds = append(userCmds, telegramCmd{Command: id, Description: b.CmdDescription(id)})
 	}
 	var adminCmds []telegramCmd
