@@ -201,7 +201,7 @@ func (s *Service) OpenRegistration(ctx context.Context, q repository.DBTX, actor
 	if err := s.Reschedule(ctx, q, g.ID); err != nil {
 		return err
 	}
-	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", g.ID), slog.String("to", string(domain.StatusRegistration)))
+	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", g.ID), slog.Int64("actor", actorID), slog.String("to", string(domain.StatusRegistration)))
 	return nil
 }
 
@@ -217,7 +217,7 @@ func (s *Service) CloseRegistration(ctx context.Context, q repository.DBTX, acto
 	if _, err := q.ExecContext(ctx, `UPDATE games SET status=?, updated_at=? WHERE id=?`, domain.StatusWaiting, s.nowMillis(), g.ID); err != nil {
 		return err
 	}
-	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", g.ID), slog.String("to", string(domain.StatusWaiting)))
+	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", g.ID), slog.Int64("actor", actorID), slog.String("to", string(domain.StatusWaiting)))
 	return nil
 }
 
@@ -246,7 +246,7 @@ func (s *Service) Finish(ctx context.Context, q repository.DBTX, actorID int64) 
 	if _, err := q.ExecContext(ctx, `UPDATE games SET status=?, finished_at=?, updated_at=? WHERE id=?`, domain.StatusFinished, s.nowMillis(), s.nowMillis(), g.ID); err != nil {
 		return err
 	}
-	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", g.ID), slog.String("to", string(domain.StatusFinished)))
+	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", g.ID), slog.Int64("actor", actorID), slog.String("to", string(domain.StatusFinished)))
 	return nil
 }
 
@@ -262,7 +262,7 @@ func (s *Service) Cancel(ctx context.Context, q repository.DBTX, actorID int64) 
 	if _, err := q.ExecContext(ctx, `UPDATE games SET status=?, finished_at=?, updated_at=? WHERE id=?`, domain.StatusCancelled, s.nowMillis(), s.nowMillis(), g.ID); err != nil {
 		return err
 	}
-	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", g.ID), slog.String("to", string(domain.StatusCancelled)))
+	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", g.ID), slog.Int64("actor", actorID), slog.String("to", string(domain.StatusCancelled)))
 	return nil
 }
 

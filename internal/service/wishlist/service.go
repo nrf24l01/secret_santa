@@ -107,7 +107,8 @@ func (s *Service) Save(ctx context.Context, tx repository.DBTX, participantID in
 		return 0, false, err
 	}
 	if hasOld && oldContent == normalized {
-		s.log.Debug("wishlist.unchanged", logx.Event("wishlist.unchanged"), logx.Component("wishlist"))
+		s.log.Debug("wishlist.unchanged", logx.Event("wishlist.unchanged"), logx.Component("wishlist"),
+			slog.Int64("actor", o.userTgID), slog.Int64("participant_id", participantID), slog.Int64("revision", oldRev))
 		return oldRev, false, nil
 	}
 	if !hasOld && normalized == "" {
@@ -119,7 +120,8 @@ func (s *Service) Save(ctx context.Context, tx repository.DBTX, participantID in
 		participantID, newRev, normalized, s.clk.Now().UnixMilli()); err != nil {
 		return 0, false, fmt.Errorf("wishlist: save: %w", err)
 	}
-	s.log.Info("wishlist.updated", logx.Event("wishlist.updated"), logx.Component("wishlist"))
+	s.log.Info("wishlist.updated", logx.Event("wishlist.updated"), logx.Component("wishlist"),
+		slog.Int64("actor", o.userTgID), slog.Int64("participant_id", participantID), slog.Int64("revision", newRev))
 	if o.status == domain.StatusActive {
 		if err := s.notifyGiver(ctx, tx, o, participantID, oldContent, hasOld, normalized); err != nil {
 			return newRev, true, err

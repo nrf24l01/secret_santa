@@ -106,7 +106,7 @@ func (s *Service) members(ctx context.Context, q repository.DBTX, participantID 
 // An effective change bumps the version and writes an audit record; no-op
 // saves do not. Empty allowlists require explicit confirmation by the
 // caller passing allowEmpty=true.
-func (s *Service) SetDirection(ctx context.Context, tx repository.DBTX, participantID int64, dir domain.RuleDirection, mode domain.RuleMode, members []int64, revision int64, allowEmpty bool) (int64, error) {
+func (s *Service) SetDirection(ctx context.Context, tx repository.DBTX, actorID int64, participantID int64, dir domain.RuleDirection, mode domain.RuleMode, members []int64, revision int64, allowEmpty bool) (int64, error) {
 	row := tx.QueryRowContext(ctx, `
 		SELECT p.game_id, g.status, g.gift_deadline, g.constraint_version
 		FROM participants p JOIN games g ON g.id=p.game_id WHERE p.id=?`, participantID)
@@ -185,12 +185,12 @@ func (s *Service) SetDirection(ctx context.Context, tx repository.DBTX, particip
 		"members":   len(members),
 	})
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO audit_log (game_id, action, metadata, created_at) VALUES (?, 'assignment_rules.updated', ?, ?)`,
-		gameID, string(meta), s.clk.Now().UnixMilli()); err != nil {
+		INSERT INTO audit_log (actor_telegram_id, game_id, action, metadata, created_at) VALUES (?, ?, 'assignment_rules.updated', ?, ?)`,
+		actorID, gameID, string(meta), s.clk.Now().UnixMilli()); err != nil {
 		return 0, err
 	}
 	s.log.Info("assignment_rules.updated", logx.Event("assignment_rules.updated"), logx.Component("game"),
-		slog.Int64("game_id", gameID), slog.Int64("version", newVersion), slog.Int("members", len(members)))
+		slog.Int64("game_id", gameID), slog.Int64("actor", actorID), slog.Int64("version", newVersion), slog.Int("members", len(members)))
 	return newVersion, nil
 }
 

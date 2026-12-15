@@ -405,7 +405,7 @@ func (h *Hub) confirmDraw(ctx context.Context, tx repository.DBTX, env Envelope,
 	fmt.Sscanf(parts[3], "%d", &cv)
 	fmt.Sscanf(parts[4], "%d", &sv)
 	fmt.Sscanf(parts[5], "%d", &count)
-	out, err := h.drawSvc.StartGame(ctx, tx, draw2.Fingerprint{
+	out, err := h.drawSvc.StartGame(ctx, tx, env.From.ID, draw2.Fingerprint{
 		GameID: gameID, Status: parts[1],
 		RosterVersion: rv, ConstraintVersion: cv, SettingsVersion: sv, ParticipantCount: count,
 	})

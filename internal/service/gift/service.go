@@ -39,9 +39,12 @@ func NewService(d *sql.DB, clk clock.Clock, log *slog.Logger) *Service {
 func (s *Service) SetReady(ctx context.Context, tx repository, participantID int64, ready bool) error {
 	var status string
 	var giftDeadline int64
+	var actorTG int64
 	err := tx.QueryRowContext(ctx, `
-		SELECT g.status, COALESCE(g.gift_deadline,0) FROM participants p JOIN games g ON g.id=p.game_id WHERE p.id=?`,
-		participantID).Scan(&status, &giftDeadline)
+		SELECT g.status, COALESCE(g.gift_deadline,0), u.telegram_id
+		FROM participants p JOIN games g ON g.id=p.game_id JOIN users u ON u.id=p.user_id
+		WHERE p.id=?`,
+		participantID).Scan(&status, &giftDeadline, &actorTG)
 	if err != nil {
 		return fmt.Errorf("gift: participant: %w", err)
 	}
@@ -62,7 +65,7 @@ func (s *Service) SetReady(ctx context.Context, tx repository, participantID int
 		readyInt, readyAt, s.clk.Now().UnixMilli(), participantID); err != nil {
 		return fmt.Errorf("gift: update: %w", err)
 	}
-	s.log.Info("gift.ready_changed", logx.Event("gift.ready_changed"), logx.Component("game"), slog.Bool("ready", ready))
+	s.log.Info("gift.ready_changed", logx.Event("gift.ready_changed"), logx.Component("game"), slog.Int64("actor", actorTG), slog.Int64("participant_id", participantID), slog.Bool("ready", ready))
 	return nil
 }
 
@@ -186,7 +189,7 @@ func (s *Service) FinishGame(ctx context.Context, q repository, actorID int64) e
 	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_telegram_id, game_id, action, metadata, created_at) VALUES (?, ?, 'game.finished', '{}', ?)`, actorID, gameID, now); err != nil {
 		return err
 	}
-	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", gameID), slog.String("to", string(domain.StatusFinished)))
+	s.log.Info("game.state.changed", logx.Event("game.state.changed"), logx.Component("game"), slog.Int64("game_id", gameID), slog.Int64("actor", actorID), slog.String("to", string(domain.StatusFinished)))
 	return nil
 }
 

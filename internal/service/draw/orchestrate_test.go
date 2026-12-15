@@ -77,7 +77,7 @@ func TestSuccessfulDraw(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	out, err := svc.StartGame(ctx, d.DB, fp)
+	out, err := svc.StartGame(ctx, d.DB, 1, fp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestConcurrentDrawCommitsOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out, err := svc.StartGame(ctx, d.DB, fp)
+			out, err := svc.StartGame(ctx, d.DB, 1, fp)
 			if err == nil && out.Result == "OK" {
 				mu.Lock()
 				okays++
@@ -207,7 +207,7 @@ func TestStaleFingerprintRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := svc.StartGame(ctx, d.DB, fp); err == nil {
+	if _, err := svc.StartGame(ctx, d.DB, 1, fp); err == nil {
 		t.Fatal("stale confirmation must be rejected")
 	}
 	var count int
@@ -243,7 +243,7 @@ func TestInfeasibleDrawLeavesGameUntouched(t *testing.T) {
 	_, _ = d.Exec(`INSERT INTO assignment_rule_members (game_id, participant_id, direction, allowed_participant_id) VALUES (?, ?, 'INCOMING', ?)`, gameID, p2, p1)
 
 	ctx := context.Background()
-	out, err := svc.StartGame(ctx, d.DB, fp)
+	out, err := svc.StartGame(ctx, d.DB, 1, fp)
 	if err != nil {
 		t.Fatal(err)
 	}

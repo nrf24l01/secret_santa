@@ -157,9 +157,10 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	msgID, _ := res.LastInsertId()
 	// Sender DTO carries the display name only.
 	var senderName string
+	var senderTG int64
 	_ = tx.QueryRowContext(ctx, `
-		SELECT u.display_name FROM participants p JOIN users u ON u.id=p.user_id WHERE p.id=?`,
-		senderParticipantID).Scan(&senderName)
+		SELECT u.display_name, u.telegram_id FROM participants p JOIN users u ON u.id=p.user_id WHERE p.id=?`,
+		senderParticipantID).Scan(&senderName, &senderTG)
 	// The sender is the counterpart's santa when the sender gives to the
 	// counterpart.
 	var giverOfCounterpart int64
@@ -195,7 +196,7 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	}); err != nil {
 		return 0, fmt.Errorf("chat: enqueue: %w", err)
 	}
-	s.log.Debug("chat.queued", logx.Event("chat.queued"), logx.Component("chat"))
+	s.log.Debug("chat.queued", logx.Event("chat.queued"), logx.Component("chat"), slog.Int64("actor", senderTG))
 	return msgID, nil
 }
 

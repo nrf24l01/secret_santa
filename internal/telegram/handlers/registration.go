@@ -80,7 +80,7 @@ func (h *Hub) participant(ctx context.Context, tx repository.DBTX, userID, gameI
 
 // join handles registration acceptance.
 func (h *Hub) join(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
-	res, err := h.regSvc.Join(ctx, tx, registration.User{DisplayName: env.From.DisplayName, Username: env.From.Username}, userID, h.envGameIDTx(ctx, tx))
+	res, err := h.regSvc.Join(ctx, tx, registration.User{TelegramID: env.From.ID, DisplayName: env.From.DisplayName, Username: env.From.Username}, userID, h.envGameIDTx(ctx, tx))
 	if err != nil {
 		return h.Render(ctx, env.ChatID, "registration.closed", nil, nil)
 	}

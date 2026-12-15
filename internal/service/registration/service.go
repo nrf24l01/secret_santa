@@ -18,6 +18,7 @@ import (
 
 // User is the display identity of an actor (never used for authorization).
 type User struct {
+	TelegramID  int64
 	DisplayName string
 	Username    string
 }
@@ -114,7 +115,7 @@ func (s *Service) Join(ctx context.Context, tx repository.DBTX, u User, userID, 
 			}, fmt.Sprintf("rejoin_%d_%d_%d", gameID, existing.id, newVer)); err != nil {
 				return Result{}, err
 			}
-			s.log.Info("registration.rejoined", logx.Event("registration.rejoined"), logx.Component("registration"), slog.Int("roster_size", count))
+			s.log.Info("registration.rejoined", logx.Event("registration.rejoined"), logx.Component("registration"), slog.Int64("actor", u.TelegramID), slog.Int64("participant_id", existing.id), slog.Int("roster_size", count))
 			return Result{ParticipantID: existing.id, Status: domain.PartRegistered, Rejoined: true}, nil
 		}
 	}
@@ -134,7 +135,7 @@ func (s *Service) Join(ctx context.Context, tx repository.DBTX, u User, userID, 
 	}, fmt.Sprintf("join_%d_%d", gameID, pid)); err != nil {
 		return Result{}, err
 	}
-	s.log.Info("registration.joined", logx.Event("registration.joined"), logx.Component("registration"), slog.Int("roster_size", count))
+	s.log.Info("registration.joined", logx.Event("registration.joined"), logx.Component("registration"), slog.Int64("actor", u.TelegramID), slog.Int64("participant_id", pid), slog.Int("roster_size", count))
 	return Result{ParticipantID: pid, Status: domain.PartRegistered}, nil
 }
 
@@ -183,7 +184,7 @@ func (s *Service) Withdraw(ctx context.Context, tx repository.DBTX, userID, game
 	}, fmt.Sprintf("withdraw_%d_%d_%d", gameID, p.id, newVerW)); err != nil {
 		return Result{}, err
 	}
-	s.log.Info("registration.withdrawn", logx.Event("registration.withdrawn"), logx.Component("registration"), slog.Int("roster_size", count))
+	s.log.Info("registration.withdrawn", logx.Event("registration.withdrawn"), logx.Component("registration"), slog.Int64("actor", s.actorTG(ctx, tx, userID)), slog.Int64("participant_id", p.id), slog.Int("roster_size", count))
 	return Result{ParticipantID: p.id, Status: domain.PartWithdrawn}, nil
 }
 
@@ -209,7 +210,7 @@ func (s *Service) Exclude(ctx context.Context, tx repository.DBTX, userID, gameI
 		domain.PartExcluded, now, p.id); err != nil {
 		return err
 	}
-	s.log.Info("registration.excluded", logx.Event("registration.excluded"), logx.Component("registration"))
+	s.log.Info("registration.excluded", logx.Event("registration.excluded"), logx.Component("registration"), slog.Int64("participant_id", p.id))
 	return nil
 }
 
@@ -273,6 +274,13 @@ func marshalDTO(dto AdminParticipantDTO) ([]byte, error) {
 		return nil, fmt.Errorf("registration: payload: %w", err)
 	}
 	return b, nil
+}
+
+// actorTG resolves the Telegram ID of an internal user ID for logging.
+func (s *Service) actorTG(ctx context.Context, tx repository.DBTX, userID int64) int64 {
+	var tg int64
+	_ = tx.QueryRowContext(ctx, `SELECT telegram_id FROM users WHERE id=?`, userID).Scan(&tg)
+	return tg
 }
 
 func displayName(ctx context.Context, tx repository.DBTX, userID int64) string {

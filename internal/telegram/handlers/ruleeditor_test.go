@@ -129,7 +129,7 @@ func TestRuleEditorStaleSaveRejected(t *testing.T) {
 	if err2 != nil {
 		t.Fatal(err2)
 	}
-	if _, err := h.rulesSvc.SetDirection(t.Context(), tx, owner, domain.DirectionIncoming, domain.ModeAllowlist, []int64{others[1]}, r.Version, false); err != nil {
+	if _, err := h.rulesSvc.SetDirection(t.Context(), tx, 900, owner, domain.DirectionIncoming, domain.ModeAllowlist, []int64{others[1]}, r.Version, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

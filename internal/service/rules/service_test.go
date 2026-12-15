@@ -54,7 +54,7 @@ func TestDirectionIndependence(t *testing.T) {
 	p1 := seedParticipants(t, d, "REGISTERED")
 	p2 := seedParticipants(t, d, "REGISTERED")
 	tx, _ := d.BeginTx(ctx, nil)
-	ver, err := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false)
+	ver, err := svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,10 +80,10 @@ func TestNoOpSaveDoesNotBumpVersion(t *testing.T) {
 	p1 := seedParticipants(t, d, "REGISTERED")
 	p2 := seedParticipants(t, d, "REGISTERED")
 	tx, _ := d.BeginTx(ctx, nil)
-	v1, _ := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false)
+	v1, _ := svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false)
 	_ = tx.Commit()
 	tx, _ = d.BeginTx(ctx, nil)
-	v2, err := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, v1, false)
+	v2, err := svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, v1, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,15 +99,15 @@ func TestStaleRevisionRejected(t *testing.T) {
 	p1 := seedParticipants(t, d, "REGISTERED")
 	p2 := seedParticipants(t, d, "REGISTERED")
 	tx, _ := d.BeginTx(ctx, nil)
-	v1, _ := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false)
+	v1, _ := svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false)
 	_ = tx.Commit()
 	// A second editor saves with the stale revision v1... wait: v1 is current.
 	tx, _ = d.BeginTx(ctx, nil)
-	v2, _ := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeUnrestricted, nil, v1, false)
+	v2, _ := svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeUnrestricted, nil, v1, false)
 	_ = tx.Commit()
 	// Third editor uses revision v1 (stale now).
 	tx, _ = d.BeginTx(ctx, nil)
-	_, err := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, v1, false)
+	_, err := svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, v1, false)
 	if err == nil {
 		t.Fatal("stale revision must be rejected")
 	}
@@ -122,7 +122,7 @@ func TestFrozenAfterDraw(t *testing.T) {
 	p2 := seedParticipants(t, d, "REGISTERED")
 	_, _ = d.Exec(`UPDATE games SET status='ACTIVE' WHERE id=(SELECT game_id FROM participants WHERE id=?)`, p1)
 	tx, _ := d.BeginTx(ctx, nil)
-	if _, err := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false); err == nil {
+	if _, err := svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false); err == nil {
 		t.Fatal("rule edits must be frozen after the draw")
 	}
 	_ = tx.Rollback()
@@ -134,14 +134,14 @@ func TestEmptyAllowlistDistinctFromUnrestricted(t *testing.T) {
 	p1 := seedParticipants(t, d, "REGISTERED")
 	_ = seedParticipants(t, d, "REGISTERED")
 	tx, _ := d.BeginTx(ctx, nil)
-	_, err := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{}, 0, false)
+	_, err := svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{}, 0, false)
 	if err == nil {
 		t.Fatal("empty allowlist requires confirmation; the plain save must not accept it silently")
 	}
 	_ = tx.Rollback()
 	// With confirmation flag it saves.
 	tx, _ = d.BeginTx(ctx, nil)
-	if _, err := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{}, 0, true); err != nil {
+	if _, err := svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{}, 0, true); err != nil {
 		t.Fatal(err)
 	}
 	_ = tx.Commit()
@@ -151,7 +151,7 @@ func TestEmptyAllowlistDistinctFromUnrestricted(t *testing.T) {
 	}
 	// Clearing switches to unrestricted and removes member rows.
 	tx, _ = d.BeginTx(ctx, nil)
-	if _, err := svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeUnrestricted, nil, m.Version, false); err != nil {
+	if _, err := svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeUnrestricted, nil, m.Version, false); err != nil {
 		t.Fatal(err)
 	}
 	_ = tx.Commit()
@@ -167,7 +167,7 @@ func TestNoNotificationsOnRuleChange(t *testing.T) {
 	p1 := seedParticipants(t, d, "REGISTERED")
 	p2 := seedParticipants(t, d, "REGISTERED")
 	tx, _ := d.BeginTx(ctx, nil)
-	_, _ = svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false)
+	_, _ = svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false)
 	_ = tx.Commit()
 	var n int
 	_ = d.QueryRow(`SELECT COUNT(*) FROM notifications`).Scan(&n)
@@ -182,7 +182,7 @@ func TestAuditRecordWritten(t *testing.T) {
 	p1 := seedParticipants(t, d, "REGISTERED")
 	p2 := seedParticipants(t, d, "REGISTERED")
 	tx, _ := d.BeginTx(ctx, nil)
-	_, _ = svc.SetDirection(ctx, tx, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false)
+	_, _ = svc.SetDirection(ctx, tx, 1, p1, domain.DirectionOutgoing, domain.ModeAllowlist, []int64{p2}, 0, false)
 	_ = tx.Commit()
 	var meta string
 	if err := d.QueryRow(`SELECT metadata FROM audit_log WHERE action='assignment_rules.updated' LIMIT 1`).Scan(&meta); err != nil {

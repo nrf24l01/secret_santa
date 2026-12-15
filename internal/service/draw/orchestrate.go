@@ -221,7 +221,7 @@ func (s *Service) buildRules(ctx context.Context, q repository.DBTX, roster []pa
 }
 
 // StartGame runs the full draw with snapshot revalidation and atomic commit.
-func (s *Service) StartGame(ctx context.Context, q repository.DBTX, fp Fingerprint) (Outcome, error) {
+func (s *Service) StartGame(ctx context.Context, q repository.DBTX, actorID int64, fp Fingerprint) (Outcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -233,7 +233,7 @@ func (s *Service) StartGame(ctx context.Context, q repository.DBTX, fp Fingerpri
 		return Outcome{}, fmt.Errorf("draw: at least 3 participants are required")
 	}
 	s.log.Info("game.draw.started", logx.Event("game.draw.started"), logx.Component("game"),
-		slog.Int64("game_id", snap.game.id), slog.Int("count", len(snap.roster)))
+		slog.Int64("game_id", snap.game.id), slog.Int64("actor", actorID), slog.Int("count", len(snap.roster)))
 	start := time.Now()
 
 	// Solve outside any write transaction, bounded by the default budget.
@@ -249,14 +249,14 @@ func (s *Service) StartGame(ctx context.Context, q repository.DBTX, fp Fingerpri
 		return Outcome{}, fmt.Errorf("draw: solver: %w", err)
 	}
 	s.log.Info("game.draw.completed", logx.Event("game.draw.completed"), logx.Component("game"),
-		slog.Int64("game_id", snap.game.id), slog.Int("count", len(snap.roster)), slog.Int64("duration_ms", duration.Milliseconds()))
+		slog.Int64("game_id", snap.game.id), slog.Int64("actor", actorID), slog.Int("count", len(snap.roster)), slog.Int64("duration_ms", duration.Milliseconds()))
 	if result != ResultOK {
 		if rerr := s.notifySuperAdminReview(ctx, q, snap.game.id); rerr != nil {
 			s.log.Warn("outbox.failed", logx.Event("outbox.failed"), logx.Component("outbox"), slog.String("error_kind", logx.SafeErr(rerr)))
 		}
 		return Outcome{Result: resultString(result)}, nil
 	}
-	assignCount, err := s.commit(ctx, q, snap, cycle, rules)
+	assignCount, err := s.commit(ctx, q, actorID, snap, cycle, rules)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -301,7 +301,7 @@ func (s *Service) takeSnapshot(ctx context.Context, q repository.DBTX, fp Finger
 }
 
 // commit persists assignments atomically with full revalidation.
-func (s *Service) commit(ctx context.Context, q repository.DBTX, snap snapshot, cycle []int, rules *Rules) (int, error) {
+func (s *Service) commit(ctx context.Context, q repository.DBTX, actorID int64, snap snapshot, cycle []int, rules *Rules) (int, error) {
 	// The caller owns the transaction; commit runs on it.
 	tx := q
 
@@ -433,8 +433,8 @@ func (s *Service) commit(ctx context.Context, q repository.DBTX, snap snapshot, 
 		now, now, snap.game.id); err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_log (game_id, action, metadata, created_at) VALUES (?, 'game.draw.completed', ?, ?)`,
-		snap.game.id, fmt.Sprintf(`{"assignments":%d}`, count), now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_telegram_id, game_id, action, metadata, created_at) VALUES (?, ?, 'game.draw.completed', ?, ?)`,
+		actorID, snap.game.id, fmt.Sprintf(`{"assignments":%d}`, count), now); err != nil {
 		return 0, err
 	}
 	return count, nil

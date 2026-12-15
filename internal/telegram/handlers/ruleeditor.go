@@ -171,7 +171,7 @@ func (h *Hub) saveDirection(ctx context.Context, tx repository.DBTX, env Envelop
 		}
 		return h.RenderText(ctx, env.ChatID, "Пустой список означает, что никто не может дарить в этом направлении. Подтвердить?", kb)
 	}
-	if _, err := h.rulesSvc.SetDirection(ctx, tx, ownerID, dir, mode, draft, openedVersion, confirmedEmpty && len(draft) == 0); err != nil {
+	if _, err := h.rulesSvc.SetDirection(ctx, tx, env.From.ID, ownerID, dir, mode, draft, openedVersion, confirmedEmpty && len(draft) == 0); err != nil {
 		if errorsIs(err, rules.ErrStaleRules) {
 			// Reload current values instead of overwriting newer edits.
 			_ = session.ClearTxf(ctx, tx, userID)
@@ -198,7 +198,7 @@ func (h *Hub) ruleDraftVersion(ctx context.Context, tx repository.DBTX, userID, 
 // clearDirection switches the direction to unrestricted and clears the draft.
 func (h *Hub) clearDirection(ctx context.Context, tx repository.DBTX, env Envelope, userID, ownerID int64, dir domain.RuleDirection) error {
 	r := h.rulesSvc.RulesFor(ctx, tx, ownerID)
-	if _, err := h.rulesSvc.SetDirection(ctx, tx, ownerID, dir, domain.ModeUnrestricted, nil, r.Version, false); err != nil {
+	if _, err := h.rulesSvc.SetDirection(ctx, tx, env.From.ID, ownerID, dir, domain.ModeUnrestricted, nil, r.Version, false); err != nil {
 		if errorsIs(err, rules.ErrStaleRules) {
 			_ = session.ClearTxf(ctx, tx, userID)
 			return h.participantRules(ctx, tx, env, ownerID)
