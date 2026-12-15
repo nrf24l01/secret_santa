@@ -21,6 +21,7 @@ const (
 	sessionAwaitingChatSanta     = session.StateAwaitingChatToSanta
 	sessionAdminBroadcast        = session.StateAdminAwaitingBroadcast
 	sessionAdminKick             = session.StateAdminAwaitingKick
+	sessionAdminDrawConfirm      = session.StateAdminAwaitingDrawConfirm
 	sessionAwaitingChatReply     = session.StateAwaitingChatReply
 )
 
@@ -240,7 +241,7 @@ func (h *Hub) broadcastText(ctx context.Context, tx repository.DBTX, env Envelop
 // broadcastConfirm enqueues the stashed broadcast text.
 func (h *Hub) broadcastConfirm(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	sess, err := h.sessions.GetTx(ctx, tx, userID)
-	if err != nil || sess.Payload == "" {
+	if err != nil || sess.State != sessionAdminBroadcast || sess.Payload == "" || strings.HasPrefix(sess.Payload, "draw:") {
 		return h.RenderText(ctx, env.ChatID, "Нет текста объявления.", nil)
 	}
 	g, err := h.currentGame(ctx, tx)
@@ -435,7 +436,7 @@ func (h *Hub) startDraw(ctx context.Context, tx repository.DBTX, env Envelope, u
 	}
 	kb := telegram.InlineKeyboard{{{Text: h.bundle.Get().Button("confirm"), Data: "adm:draw_confirm"}}}
 	// Stash the fingerprint for the confirm step.
-	if err := h.sessions.SetTxf(ctx, tx, userID, sessionAdminBroadcast, "draw:"+fmt.Sprint(fp.GameID)+":"+fp.Status+":"+fmt.Sprint(fp.RosterVersion)+":"+fmt.Sprint(fp.ConstraintVersion)+":"+fmt.Sprint(fp.SettingsVersion)+":"+fmt.Sprint(fp.ParticipantCount), g.ID); err != nil {
+	if err := h.sessions.SetTxf(ctx, tx, userID, sessionAdminDrawConfirm, "draw:"+fmt.Sprint(fp.GameID)+":"+fp.Status+":"+fmt.Sprint(fp.RosterVersion)+":"+fmt.Sprint(fp.ConstraintVersion)+":"+fmt.Sprint(fp.SettingsVersion)+":"+fmt.Sprint(fp.ParticipantCount), g.ID); err != nil {
 		return err
 	}
 	return h.RenderText(ctx, env.ChatID, b.String(), kb)
@@ -444,7 +445,7 @@ func (h *Hub) startDraw(ctx context.Context, tx repository.DBTX, env Envelope, u
 // confirmDraw executes the confirmed draw.
 func (h *Hub) confirmDraw(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	sess, err := h.sessions.GetTx(ctx, tx, userID)
-	if err != nil || !strings.HasPrefix(sess.Payload, "draw:") {
+	if err != nil || sess.State != sessionAdminDrawConfirm || !strings.HasPrefix(sess.Payload, "draw:") {
 		return h.startDraw(ctx, tx, env, userID)
 	}
 	parts := strings.Split(strings.TrimPrefix(sess.Payload, "draw:"), ":")

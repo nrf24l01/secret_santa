@@ -14,6 +14,7 @@ import (
 	"santa/internal/domain"
 	"santa/internal/logx"
 	"santa/internal/repository"
+	"santa/internal/telegram"
 	"santa/internal/worker"
 )
 
@@ -33,6 +34,15 @@ type Side string
 const (
 	SideFromSanta   Side = "from_santa"   // incoming channel (participant is receiver)
 	SideToRecipient Side = "to_recipient" // outgoing channel (participant is giver)
+)
+
+// Target selects which anonymous channel a fresh message goes to.
+type Target int
+
+// Channel targets.
+const (
+	TargetRecipient Target = iota // to the assigned recipient
+	TargetSanta                   // to the participant's own giver
 )
 
 // HistoryItem is one rendered history entry.
@@ -60,7 +70,7 @@ func NewService(d *sql.DB, clk clock.Clock, log *slog.Logger) *Service {
 // Send routes one anonymous message through the sender's assignment.
 // replyTo may be nil (fresh message) or an internal message ID the actor
 // received in the same conversation.
-func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipantID int64, text string, replyTo *int64) (int64, error) {
+func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipantID int64, text string, target Target, replyTo *int64) (int64, error) {
 	if len([]rune(text)) > MaxLength {
 		return 0, fmt.Errorf("chat: message exceeds %d characters", MaxLength)
 	}
@@ -93,21 +103,28 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 			return 0, fmt.Errorf("chat: reply reference is not available to you")
 		}
 	} else {
-		// Fresh message: to the assigned recipient (outgoing channel).
-		err := tx.QueryRowContext(ctx, `
-			SELECT id, receiver_id FROM assignments
-			WHERE giver_id=? AND game_id IN (SELECT id FROM games WHERE status='ACTIVE')`,
-			senderParticipantID).Scan(&assignmentID, &counterpartID)
+		var q string
+		if target == TargetSanta {
+			// To the participant's own Santa: the incoming channel, where
+			// the participant is the receiver.
+			q = `SELECT id, giver_id FROM assignments
+				WHERE receiver_id=? AND game_id IN (SELECT id FROM games WHERE status='ACTIVE')`
+		} else {
+			// To the assigned recipient (outgoing channel).
+			q = `SELECT id, receiver_id FROM assignments
+				WHERE giver_id=? AND game_id IN (SELECT id FROM games WHERE status='ACTIVE')`
+		}
+		err := tx.QueryRowContext(ctx, q, senderParticipantID).Scan(&assignmentID, &counterpartID)
 		if err != nil {
 			return 0, fmt.Errorf("chat: no active assignment")
 		}
 	}
 	// The game must still be active and before the gift deadline.
 	var status string
-	var giftDeadline int64
+	var giftDeadline, gameID int64
 	if err := tx.QueryRowContext(ctx, `
-		SELECT g.status, COALESCE(g.gift_deadline,0) FROM assignments a JOIN games g ON g.id=a.game_id WHERE a.id=?`,
-		assignmentID).Scan(&status, &giftDeadline); err != nil {
+		SELECT g.status, COALESCE(g.gift_deadline,0), g.id FROM assignments a JOIN games g ON g.id=a.game_id WHERE a.id=?`,
+		assignmentID).Scan(&status, &giftDeadline, &gameID); err != nil {
 		return 0, fmt.Errorf("chat: assignment: %w", err)
 	}
 	if domain.GameStatus(status) != domain.StatusActive {
@@ -145,9 +162,15 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	// counterpart.
 	var giverOfCounterpart int64
 	_ = tx.QueryRowContext(ctx, `SELECT giver_id FROM assignments WHERE id=?`, assignmentID).Scan(&giverOfCounterpart)
+	// The sender is the counterpart's Santa when the sender gives to the
+	// counterpart; in that direction the DTO must not contain the sender
+	// name (spec section 9.2). In the other direction the display name is
+	// the only identifying field.
 	templateID := "chat.incoming_from_recipient"
+	payload := map[string]any{"Text": text, "SenderName": senderName}
 	if giverOfCounterpart == senderParticipantID {
 		templateID = "chat.incoming_from_santa"
+		payload = map[string]any{"Text": text}
 	}
 	var counterpartChat int64
 	if err := tx.QueryRowContext(ctx, `
@@ -155,14 +178,17 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 		counterpartID).Scan(&counterpartChat); err != nil {
 		return 0, fmt.Errorf("chat: counterpart: %w", err)
 	}
-	payload, _ := json.Marshal(map[string]any{"Text": text, "SenderName": senderName})
+	payloadJSON, _ := json.Marshal(payload)
 	streamKey := fmt.Sprintf("chat_%d", assignmentID)
 	var maxSeq sql.NullInt64
 	_ = tx.QueryRowContext(ctx, `SELECT MAX(sequence) FROM notifications WHERE stream_key=?`, streamKey).Scan(&maxSeq)
+	kb := worker.KB([]telegram.Button{{Text: "Ответить", Data: fmt.Sprintf("chat:reply:%d", msgID)}})
 	if _, err := worker.Enqueue(ctx, tx, worker.Notification{
-		GameID: 0, TelegramChatID: counterpartChat, Type: "CHAT", TemplateID: templateID,
-		Payload: payload, Idempotency: fmt.Sprintf("chat_%d_%d", assignmentID, msgID),
+		GameID: gameID, TelegramChatID: counterpartChat, Type: "CHAT", TemplateID: templateID,
+		Payload: payloadJSON, Idempotency: fmt.Sprintf("chat_%d_%d", assignmentID, msgID),
 		StreamKey: streamKey, Sequence: maxSeq.Int64 + 1,
+		ReplyRef: msgID,
+		Keyboard: kb,
 	}); err != nil {
 		return 0, fmt.Errorf("chat: enqueue: %w", err)
 	}

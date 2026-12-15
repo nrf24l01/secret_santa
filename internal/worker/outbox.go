@@ -29,6 +29,8 @@ type Notification struct {
 	Idempotency    string
 	StreamKey      string
 	Sequence       int64
+	ReplyRef       int64 // internal reference (e.g. chat_messages.id) for delivery state
+	Keyboard       telegram.InlineKeyboard
 }
 
 // Sender delivers rendered messages and returns the Telegram message ID.
@@ -48,6 +50,8 @@ type claimRecord struct {
 	streamKey  *string
 	sequence   *int64
 	gameID     int64
+	replyRef   int64
+	keyboard   string
 }
 
 // Outbox delivers queued notifications with retries and stream ordering.
@@ -59,6 +63,20 @@ type Outbox struct {
 	log         *slog.Logger
 	rnd         *rand.Rand
 	maxAttempts int
+	onDelivered func(ctx context.Context, replyRef int64, ok bool)
+	revalidate  func(ctx context.Context, gameID int64, notifType string) bool
+}
+
+// SetOnDelivered registers a callback invoked after each delivery attempt
+// for notifications carrying an internal reply reference (chat messages).
+func (o *Outbox) SetOnDelivered(fn func(ctx context.Context, replyRef int64, ok bool)) {
+	o.onDelivered = fn
+}
+
+// SetRevalidator registers a relevance check executed before sending;
+// false cancels the notification (spec sections 10 and 15).
+func (o *Outbox) SetRevalidator(fn func(ctx context.Context, gameID int64, notifType string) bool) {
+	o.revalidate = fn
 }
 
 // NewOutbox builds the worker. Log and clock may be nil.
@@ -81,6 +99,11 @@ func NewOutbox(d *sql.DB, sender Sender, render RenderFunc, clk clock.Clock, log
 	}
 }
 
+// KB builds an inline keyboard from rows of buttons.
+func KB(rows ...[]telegram.Button) telegram.InlineKeyboard {
+	return rows
+}
+
 // Enqueuer is the transaction-bound enqueue target.
 type Enqueuer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -90,12 +113,16 @@ type Enqueuer interface {
 // deduplicating on idempotency_key.
 func Enqueue(ctx context.Context, tx Enqueuer, n Notification) (int64, error) {
 	now := time.Now().UnixMilli()
+	kbJSON, err := json.Marshal(n.Keyboard)
+	if err != nil {
+		return 0, fmt.Errorf("outbox: keyboard: %w", err)
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO notifications
-			(game_id, telegram_chat_id, type, template_id, payload, idempotency_key, stream_key, sequence, status, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
+			(game_id, telegram_chat_id, type, template_id, payload, idempotency_key, stream_key, sequence, status, created_at, updated_at, keyboard)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?)
 		ON CONFLICT (idempotency_key) DO NOTHING`,
-		n.GameID, n.TelegramChatID, n.Type, n.TemplateID, string(n.Payload), n.Idempotency, n.StreamKey, n.Sequence, now, now)
+		n.GameID, n.TelegramChatID, n.Type, n.TemplateID, string(n.Payload), n.Idempotency, n.StreamKey, n.Sequence, now, now, string(kbJSON))
 	if err != nil {
 		return 0, fmt.Errorf("outbox: enqueue: %w", err)
 	}
@@ -134,7 +161,7 @@ func (o *Outbox) Run(ctx context.Context) {
 func (o *Outbox) ProcessOnce(ctx context.Context) error {
 	now := o.clk.Now().UnixMilli()
 	rows, err := o.db.QueryContext(ctx, `
-		SELECT id, telegram_chat_id, template_id, payload, stream_key, sequence, game_id
+		SELECT id, telegram_chat_id, template_id, payload, stream_key, sequence, game_id, COALESCE(reply_ref,0), keyboard
 		FROM notifications
 		WHERE (status = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
 		   OR (status = 'PROCESSING' AND lease_until IS NOT NULL AND lease_until <= ?)
@@ -147,7 +174,7 @@ func (o *Outbox) ProcessOnce(ctx context.Context) error {
 		defer rows.Close()
 		for rows.Next() {
 			var c claimRecord
-			if err := rows.Scan(&c.id, &c.chatID, &c.templateID, &c.payload, &c.streamKey, &c.sequence, &c.gameID); err != nil {
+			if err := rows.Scan(&c.id, &c.chatID, &c.templateID, &c.payload, &c.streamKey, &c.sequence, &c.gameID, &c.replyRef, &c.keyboard); err != nil {
 				return fmt.Errorf("outbox: scan: %w", err)
 			}
 			batch = append(batch, c)
@@ -198,6 +225,11 @@ func (o *Outbox) deliver(ctx context.Context, c claimRecord) {
 			return
 		}
 	}
+	if o.revalidate != nil && !o.revalidate(ctx, c.gameID, c.templateID) {
+		_ = o.markCancelled(ctx, c.id)
+		o.log.Warn("outbox.cancelled", logx.Event("outbox.cancelled"), logx.Component("outbox"), slog.String("notification_type", c.templateID))
+		return
+	}
 	html, err := o.render(ctx, c.templateID, json.RawMessage(c.payload))
 	if err != nil {
 		o.log.Error("outbox.render.failed", logx.Event("outbox.failed"), logx.Component("outbox"),
@@ -205,9 +237,17 @@ func (o *Outbox) deliver(ctx context.Context, c claimRecord) {
 		_ = o.markFailed(ctx, c.id, "bad_payload")
 		return
 	}
+	var kb telegram.InlineKeyboard
+	if c.keyboard != "" && c.keyboard != "null" {
+		_ = json.Unmarshal([]byte(c.keyboard), &kb)
+	}
 	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	msgID, sendErr := o.sender.SendMessage(sendCtx, c.chatID, html, nil)
+	msgID, sendErr := o.sender.SendMessage(sendCtx, c.chatID, html, kb)
 	cancel()
+	// Record chat delivery state for anonymous messages.
+	if o.onDelivered != nil && c.replyRef != 0 {
+		o.onDelivered(ctx, c.replyRef, sendErr == nil)
+	}
 	if sendErr == nil {
 		_ = o.markSent(ctx, c.id, msgID)
 		o.log.Info("outbox.sent", logx.Event("outbox.sent"), logx.Component("outbox"), slog.String("notification_type", c.templateID))
@@ -268,6 +308,11 @@ func (o *Outbox) markFailed(ctx context.Context, id int64, kind string) error {
 	_, err := o.db.ExecContext(ctx,
 		`UPDATE notifications SET status='FAILED', lease_until=NULL, last_error=?, updated_at=? WHERE id=?`,
 		kind, time.Now().UnixMilli(), id)
+	return err
+}
+
+func (o *Outbox) markCancelled(ctx context.Context, id int64) error {
+	_, err := o.db.ExecContext(ctx, `UPDATE notifications SET status='CANCELLED', lease_until=NULL, updated_at=? WHERE id=?`, time.Now().UnixMilli(), id)
 	return err
 }
 

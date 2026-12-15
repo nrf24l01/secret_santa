@@ -31,7 +31,10 @@ func newHarness(t *testing.T) (*Hub, *db.DB, *clock.Fake, *mockSender) {
 	t.Cleanup(func() { d.Close() })
 	clk := clock.NewFake(time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC))
 	sender := &mockSender{}
-	h := NewHub(d, clk, sender, []int64{500, 501}, []int64{900}, nil)
+	h, err := NewHub(d, clk, sender, []int64{500, 501}, []int64{900}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return h, d, clk, sender
 }
 

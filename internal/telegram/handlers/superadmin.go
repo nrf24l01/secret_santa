@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -200,69 +199,6 @@ func (h *Hub) memberNames(ctx context.Context, tx repository.DBTX, ids []int64) 
 	return strings.Join(names, ", ")
 }
 
-// directionEditor renders the editor for one direction with member toggles.
-func (h *Hub) directionEditor(ctx context.Context, tx repository.DBTX, env Envelope, participantID int64, dir domain.RuleDirection) error {
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		return nil
-	}
-	r := h.rulesSvc.RulesFor(ctx, tx, participantID)
-	members := map[int64]bool{}
-	if dir == domain.DirectionOutgoing {
-		for _, m := range r.OutgoingMembers {
-			members[m] = true
-		}
-	} else {
-		for _, m := range r.IncomingMembers {
-			members[m] = true
-		}
-	}
-	var label string
-	if dir == domain.DirectionOutgoing {
-		label = "Кому может дарить"
-	} else {
-		label = "Кто может дарить ему"
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "<b>%s</b>\n\nВыбери участников (по одному нажатию):\n", label)
-	rows, err := tx.QueryContext(ctx, `
-		SELECT p.id, u.display_name FROM participants p JOIN users u ON u.id=p.user_id
-		WHERE p.game_id=? AND p.status=? AND p.id<>? ORDER BY u.display_name`,
-		g.ID, domain.PartRegistered, participantID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var kb telegram.InlineKeyboard
-	for rows.Next() {
-		var id int64
-		var name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return err
-		}
-		mark := "☐"
-		isMember := members[id]
-		if isMember {
-			mark = "☑"
-		}
-		fmt.Fprintf(&b, "%s %s\n", mark, escapeErr(name))
-		toggle := "1"
-		if isMember {
-			toggle = "0"
-		}
-		_ = toggle
-		kb = append(kb, []telegram.Button{{Text: mark + " " + name, Data: fmt.Sprintf("sadm:toggle:%d:%d:%s", participantID, id, dirShort(dir))}})
-	}
-	// Save / clear / cancel controls.
-	data := dirShort(dir)
-	kb = append(kb,
-		[]telegram.Button{{Text: "Сохранить unrestricted", Data: fmt.Sprintf("sadm:clear:%d:%s", participantID, data)}},
-		[]telegram.Button{{Text: h.bundle.Get().Button("confirm"), Data: fmt.Sprintf("sadm:save:%d:%s", participantID, data)}},
-		[]telegram.Button{{Text: h.bundle.Get().Button("back"), Data: fmt.Sprintf("sadm:rules:%d", participantID)}},
-	)
-	return h.RenderText(ctx, env.ChatID, b.String(), kb)
-}
-
 func dirShort(d domain.RuleDirection) string {
 	if d == domain.DirectionOutgoing {
 		return "o"
@@ -275,33 +211,6 @@ func dirFromShort(s string) domain.RuleDirection {
 		return domain.DirectionOutgoing
 	}
 	return domain.DirectionIncoming
-}
-
-// toggleMember flips one member in the draft list (session payload).
-func (h *Hub) toggleMember(ctx context.Context, tx repository.DBTX, env Envelope, userID, ownerID, memberID int64, dir domain.RuleDirection) error {
-	r := h.rulesSvc.RulesFor(ctx, tx, ownerID)
-	members := r.OutgoingMembers
-	if dir == domain.DirectionIncoming {
-		members = r.IncomingMembers
-	}
-	set := map[int64]bool{}
-	for _, m := range members {
-		set[m] = true
-	}
-	if set[memberID] {
-		delete(set, memberID)
-	} else {
-		set[memberID] = true
-	}
-	var list []int64
-	for m := range set {
-		list = append(list, m)
-	}
-	payload := memberListPayload(list)
-	if err := h.sessions.SetTxf(ctx, tx, userID, session.StateSuperadminEditRule, payload, 0); err != nil {
-		return err
-	}
-	return h.directionEditor(ctx, tx, env, ownerID, dir)
 }
 
 func memberListPayload(list []int64) string {
@@ -323,50 +232,6 @@ func parseMemberPayload(s string) []int64 {
 		out = append(out, v)
 	}
 	return out
-}
-
-// saveDirection commits the draft list for a direction.
-func (h *Hub) saveDirection(ctx context.Context, tx repository.DBTX, env Envelope, userID, ownerID int64, dir domain.RuleDirection) error {
-	sess, err := h.sessions.GetTx(ctx, tx, userID)
-	if err != nil {
-		return h.directionEditor(ctx, tx, env, ownerID, dir)
-	}
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		return nil
-	}
-	r := h.rulesSvc.RulesFor(ctx, tx, ownerID)
-	members := parseMemberPayload(sess.Payload)
-	mode := domain.ModeUnrestricted
-	if len(members) > 0 {
-		mode = domain.ModeAllowlist
-	}
-	newVersion, err := h.rulesSvc.SetDirection(ctx, tx, ownerID, dir, mode, members, r.Version, len(members) == 0)
-	if err != nil {
-		if errors.Is(err, rules.ErrEmptyListNeedsConfirm) {
-			// Save with confirmation on the second click.
-			nv, err2 := h.rulesSvc.SetDirection(ctx, tx, ownerID, dir, mode, members, r.Version, true)
-			if err2 != nil {
-				return h.RenderText(ctx, env.ChatID, escapeErr(err2.Error()), nil)
-			}
-			newVersion = nv
-		} else {
-			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
-		}
-	}
-	_ = newVersion
-	_ = g
-	_ = session.ClearTxf(ctx, tx, userID)
-	return h.participantRules(ctx, tx, env, ownerID)
-}
-
-// clearDirection switches the direction to unrestricted.
-func (h *Hub) clearDirection(ctx context.Context, tx repository.DBTX, env Envelope, ownerID int64, dir domain.RuleDirection) error {
-	r := h.rulesSvc.RulesFor(ctx, tx, ownerID)
-	if _, err := h.rulesSvc.SetDirection(ctx, tx, ownerID, dir, domain.ModeUnrestricted, nil, r.Version, false); err != nil {
-		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
-	}
-	return h.participantRules(ctx, tx, env, ownerID)
 }
 
 // checkRules runs the feasibility preview with safe diagnostics.
@@ -411,20 +276,24 @@ func (h *Hub) superAdminCallback(ctx context.Context, tx repository.DBTX, env En
 		}
 		return h.rulePicker(ctx, tx, env)
 	case "out":
-		return h.directionEditor(ctx, tx, env, atoi64(parts[2]), domain.DirectionOutgoing)
+		return h.directionEditor(ctx, tx, env, userID, atoi64(parts[2]), domain.DirectionOutgoing)
 	case "in":
-		return h.directionEditor(ctx, tx, env, atoi64(parts[2]), domain.DirectionIncoming)
+		return h.directionEditor(ctx, tx, env, userID, atoi64(parts[2]), domain.DirectionIncoming)
 	case "toggle":
 		if len(parts) == 5 {
 			return h.toggleMember(ctx, tx, env, userID, atoi64(parts[2]), atoi64(parts[3]), dirFromShort(parts[4]))
 		}
 	case "save":
 		if len(parts) == 4 {
-			return h.saveDirection(ctx, tx, env, userID, atoi64(parts[2]), dirFromShort(parts[3]))
+			return h.saveDirection(ctx, tx, env, userID, atoi64(parts[2]), dirFromShort(parts[3]), false)
+		}
+	case "save_empty":
+		if len(parts) == 4 {
+			return h.saveDirection(ctx, tx, env, userID, atoi64(parts[2]), dirFromShort(parts[3]), true)
 		}
 	case "clear":
 		if len(parts) == 4 {
-			return h.clearDirection(ctx, tx, env, atoi64(parts[2]), dirFromShort(parts[3]))
+			return h.clearDirection(ctx, tx, env, userID, atoi64(parts[2]), dirFromShort(parts[3]))
 		}
 	case "check":
 		return h.checkRules(ctx, tx, env)

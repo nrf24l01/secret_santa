@@ -39,9 +39,16 @@ type Handler func(ctx context.Context, tx DBTX, env Envelope) error
 
 // Router deduplicates updates transactionally with their side effects.
 type Router struct {
-	db      *sql.DB
-	handler Handler
-	log     *slog.Logger
+	db          *sql.DB
+	handler     Handler
+	log         *slog.Logger
+	afterCommit func(ctx context.Context) error
+}
+
+// SetAfterCommit registers a post-commit hook (e.g. flushing buffered
+// outbound messages) invoked after each durably processed update.
+func (r *Router) SetAfterCommit(fn func(ctx context.Context) error) {
+	r.afterCommit = fn
 }
 
 // NewRouter builds a router. Log may be nil.
@@ -92,6 +99,9 @@ func (r *Router) Handle(ctx context.Context, u models.Update) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("router: commit: %w", err)
+	}
+	if r.afterCommit != nil {
+		return r.afterCommit(ctx)
 	}
 	return nil
 }

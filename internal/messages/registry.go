@@ -1,5 +1,20 @@
 package messages
 
+// requiredTemplateIDs lists template IDs that handlers and the worker
+// render; Load rejects a bundle missing any of them.
+var requiredTemplateIDs = []string{
+	"user.no_game", "registration.invitation", "registration.registered", "registration.closed",
+	"user.menu", "game.waiting", "game.finished", "game.assignment", "game.rules_changed",
+	"game.deadline_changed", "game.closed", "game.finished_notice", "game.cancelled_notice",
+	"wishlist.current", "wishlist.changed", "wishlist.added", "wishlist.removed", "wishlist.resync",
+	"chat.compose", "chat.incoming_from_santa", "chat.incoming_from_recipient",
+	"chat.history", "chat.queued", "chat.sent", "chat.delivery_failed",
+	"admin.participant_joined", "admin.participant_rejoined", "admin.participant_left",
+	"admin.draw_result", "admin.broadcast",
+	"superadmin.draw_blocked", "superadmin.feasible", "superadmin.infeasible", "superadmin.search_limit",
+	"reminders.registration", "reminders.gift_deadline", "util.date",
+}
+
 // registryFixtures returns fixture data used to validate every registered
 // template on load, covering both empty and populated optional branches.
 func registryFixtures() map[string][]any {
@@ -19,6 +34,9 @@ func registryFixtures() map[string][]any {
 		},
 		"registration.registered": {
 			RegisteredDTO{},
+		},
+		"registration.closed": {
+			struct{}{},
 		},
 		"user.menu": {
 			UserMenuDTO{},

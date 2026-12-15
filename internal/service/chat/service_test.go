@@ -60,7 +60,7 @@ func TestSendToRecipientAndReply(t *testing.T) {
 	ctx := context.Background()
 	// A writes to recipient B.
 	tx, _ := d.BeginTx(ctx, nil)
-	msgID, err := svc.Send(ctx, tx, a, "Какой размер футболки ты носишь?", nil)
+	msgID, err := svc.Send(ctx, tx, a, "Какой размер футболки ты носишь?", TargetRecipient, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,15 +79,16 @@ func TestSendToRecipientAndReply(t *testing.T) {
 	if tpl != "chat.incoming_from_santa" {
 		t.Errorf("template = %q", tpl)
 	}
-	if !strings.Contains(payload, "ИмяА") {
-		t.Errorf("payload missing sender display name: %s", payload)
+	// from_santa payload carries text only — no giver identity (section 9.2).
+	if !strings.Contains(payload, "Какой размер") {
+		t.Errorf("payload missing text: %s", payload)
 	}
-	if strings.Contains(payload, "2000") || strings.Contains(payload, "@") {
+	if strings.Contains(payload, "ИмяА") || strings.Contains(payload, "2000") || strings.Contains(payload, "@") {
 		t.Errorf("payload leaks giver identity: %s", payload)
 	}
 	// B replies to that message.
 	tx, _ = d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, b, "Обычно ношу L.", &msgID); err != nil {
+	if _, err := svc.Send(ctx, tx, b, "Обычно ношу L.", TargetSanta, &msgID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -107,7 +108,7 @@ func TestBWritesCNotA(t *testing.T) {
 	_, b, c := seedCycle(t, d)
 	ctx := context.Background()
 	tx, _ := d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, b, "Привет", nil); err != nil {
+	if _, err := svc.Send(ctx, tx, b, "Привет", TargetRecipient, nil); err != nil {
 		t.Fatal(err)
 	}
 	_ = tx.Commit()
@@ -131,7 +132,7 @@ func TestRateLimit(t *testing.T) {
 	ctx := context.Background()
 	for i := 0; i < 10; i++ {
 		tx, _ := d.BeginTx(ctx, nil)
-		if _, err := svc.Send(ctx, tx, a, "сообщение", nil); err != nil {
+		if _, err := svc.Send(ctx, tx, a, "сообщение", TargetRecipient, nil); err != nil {
 			t.Fatalf("message %d rejected: %v", i+1, err)
 		}
 		if err := tx.Commit(); err != nil {
@@ -139,7 +140,7 @@ func TestRateLimit(t *testing.T) {
 		}
 	}
 	tx, _ := d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, a, "одиннадцатое", nil); err == nil {
+	if _, err := svc.Send(ctx, tx, a, "одиннадцатое", TargetRecipient, nil); err == nil {
 		t.Error("11th message must be rate limited")
 	}
 	_ = tx.Rollback()
@@ -160,7 +161,7 @@ func TestRateLimitConcurrent(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if _, err := svc.Send(ctx, tx, a, "сообщение", nil); err == nil {
+			if _, err := svc.Send(ctx, tx, a, "сообщение", TargetRecipient, nil); err == nil {
 				if cerr := tx.Commit(); cerr == nil {
 					mu.Lock()
 					accepted++
@@ -183,17 +184,17 @@ func TestReplyToForeignConversationRejected(t *testing.T) {
 	ctx := context.Background()
 	// A→B message.
 	tx, _ := d.BeginTx(ctx, nil)
-	msgID, _ := svc.Send(ctx, tx, a, "привет", nil)
+	msgID, _ := svc.Send(ctx, tx, a, "привет", TargetRecipient, nil)
 	_ = tx.Commit()
 	// C must not reply to that conversation.
 	tx, _ = d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, c, "перехват", &msgID); err == nil {
+	if _, err := svc.Send(ctx, tx, c, "перехват", TargetRecipient, &msgID); err == nil {
 		t.Error("reply to foreign conversation must be rejected")
 	}
 	_ = tx.Rollback()
 	// B (correct recipient) may reply.
 	tx, _ = d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, b, "ответ", &msgID); err != nil {
+	if _, err := svc.Send(ctx, tx, b, "ответ", TargetSanta, &msgID); err != nil {
 		t.Errorf("valid reply rejected: %v", err)
 	}
 	_ = tx.Rollback()
@@ -207,7 +208,7 @@ func TestMessagingAfterGameEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx, _ := d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, a, "привет", nil); err == nil {
+	if _, err := svc.Send(ctx, tx, a, "привет", TargetRecipient, nil); err == nil {
 		t.Error("messaging after game end must be rejected")
 	}
 	_ = tx.Rollback()
@@ -218,7 +219,7 @@ func TestMessageLengthLimit(t *testing.T) {
 	a, _, _ := seedCycle(t, d)
 	ctx := context.Background()
 	tx, _ := d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, a, strings.Repeat("б", 2001), nil); err == nil {
+	if _, err := svc.Send(ctx, tx, a, strings.Repeat("б", 2001), TargetRecipient, nil); err == nil {
 		t.Error("over-limit message must be rejected")
 	}
 	_ = tx.Rollback()
@@ -229,8 +230,8 @@ func TestHistory(t *testing.T) {
 	a, b, _ := seedCycle(t, d)
 	ctx := context.Background()
 	tx, _ := d.BeginTx(ctx, nil)
-	_, _ = svc.Send(ctx, tx, a, "первое", nil)
-	_, _ = svc.Send(ctx, tx, a, "второе", nil)
+	_, _ = svc.Send(ctx, tx, a, "первое", TargetRecipient, nil)
+	_, _ = svc.Send(ctx, tx, a, "второе", TargetRecipient, nil)
 	_ = tx.Commit()
 	tx, _ = d.BeginTx(ctx, nil)
 	hist, err := svc.History(ctx, tx, b, SideFromSanta)

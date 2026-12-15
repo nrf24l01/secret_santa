@@ -13,6 +13,7 @@ import (
 	"santa/internal/domain"
 	"santa/internal/logx"
 	"santa/internal/repository"
+	"santa/internal/telegram"
 	"santa/internal/worker"
 )
 
@@ -55,23 +56,24 @@ func (s *Service) Latest(ctx context.Context, q repository.DBTX, participantID i
 }
 
 type ownerInfo struct {
-	gameID   int64
-	status   domain.GameStatus
-	userID   int64
-	userTgID int64
-	name     string
+	gameID       int64
+	status       domain.GameStatus
+	userID       int64
+	userTgID     int64
+	name         string
+	giftDeadline int64
 }
 
 func (s *Service) owner(ctx context.Context, q repository.DBTX, participantID int64) (ownerInfo, error) {
 	row := q.QueryRowContext(ctx, `
-		SELECT p.game_id, g.status, p.user_id, u.telegram_id, u.display_name
+		SELECT p.game_id, g.status, p.user_id, u.telegram_id, u.display_name, COALESCE(g.gift_deadline,0)
 		FROM participants p
 		JOIN games g ON g.id = p.game_id
 		JOIN users u ON u.id = p.user_id
 		WHERE p.id=?`, participantID)
 	var o ownerInfo
 	var st string
-	if err := row.Scan(&o.gameID, &st, &o.userID, &o.userTgID, &o.name); err != nil {
+	if err := row.Scan(&o.gameID, &st, &o.userID, &o.userTgID, &o.name, &o.giftDeadline); err != nil {
 		return ownerInfo{}, fmt.Errorf("wishlist: owner: %w", err)
 	}
 	o.status = domain.GameStatus(st)
@@ -90,8 +92,10 @@ func (s *Service) Save(ctx context.Context, tx repository.DBTX, participantID in
 	default:
 		return 0, false, fmt.Errorf("wishlist: editing is not allowed in state %s", o.status)
 	}
-	if s.clk.Now().UnixMilli() != 0 && o.status == domain.StatusActive {
-		// Gift-deadline enforcement happens at handler level via game check.
+	// Deadline enforced directly against the clock, not the scheduler
+	// (spec section 5): late edits must fail even before the transition.
+	if o.status == domain.StatusActive && o.giftDeadline != 0 && s.clk.Now().UnixMilli() >= o.giftDeadline {
+		return 0, false, fmt.Errorf("wishlist: the gift deadline has passed")
 	}
 	if len([]rune(text)) > MaxLength {
 		return 0, false, fmt.Errorf("wishlist: text exceeds %d characters", MaxLength)
@@ -176,10 +180,12 @@ func (s *Service) notifyGiver(ctx context.Context, tx repository.DBTX, o ownerIn
 		templateID = "wishlist.changed"
 		payload, _ = json.Marshal(wishlistChangedDTO{Name: o.name, Diff: diff.Lines(oldContent, newContent)})
 	}
+	kb := worker.KB([]telegram.Button{{Text: "Все пожелания", Data: "wish:recipient"}})
 	_, err = worker.Enqueue(ctx, tx, worker.Notification{
 		GameID: o.gameID, TelegramChatID: giverTgID, Type: "WISHLIST", TemplateID: templateID,
 		Payload: payload, Idempotency: fmt.Sprintf("wl_%d_%d", assignmentID, seq),
 		StreamKey: streamKey, Sequence: seq,
+		Keyboard: kb,
 	})
 	if err != nil {
 		return fmt.Errorf("wishlist: enqueue: %w", err)

@@ -56,6 +56,7 @@ templates:
   user.no_game: ru/user/no_game.tmpl
   registration.invitation: ru/registration/invitation.tmpl
   registration.registered: ru/registration/registered.tmpl
+  registration.closed: ru/registration/closed.tmpl
   user.menu: ru/user/menu.tmpl
   game.waiting: ru/game/waiting.tmpl
   game.finished: ru/game/finished.tmpl

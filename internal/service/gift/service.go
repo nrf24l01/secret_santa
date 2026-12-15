@@ -10,6 +10,7 @@ import (
 	"santa/internal/clock"
 	"santa/internal/domain"
 	"santa/internal/logx"
+	"santa/internal/telegram"
 	"santa/internal/worker"
 )
 
@@ -128,6 +129,7 @@ func (s *Service) CancelGame(ctx context.Context, q repository, gameID int64) er
 			TemplateID:  "game.cancelled_notice",
 			Payload:     []byte(`{}`),
 			Idempotency: fmt.Sprintf("game_closed_%d_%d", gameID, i.pid),
+			Keyboard:    worker.KB([]telegram.Button{{Text: "Главное меню", Data: "btn:main_menu"}}),
 		}); err != nil {
 			return err
 		}
@@ -168,6 +170,17 @@ func (s *Service) FinishGame(ctx context.Context, q repository, actorID int64) e
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE scheduled_events SET status='CANCELLED', processed_at=? WHERE game_id=? AND status='PENDING'`, now, gameID); err != nil {
+		return err
+	}
+	// Stop chat/wishlist deliveries for the finished game.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE notifications SET status='CANCELLED', updated_at=? WHERE game_id=? AND status IN ('PENDING','PROCESSING') AND type IN ('CHAT','WISHLIST')`,
+		now, gameID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE chat_messages SET delivery_state='CANCELLED' WHERE delivery_state='PENDING'
+		 AND assignment_id IN (SELECT id FROM assignments WHERE game_id=?)`, gameID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_telegram_id, game_id, action, metadata, created_at) VALUES (?, ?, 'game.finished', '{}', ?)`, actorID, gameID, now); err != nil {

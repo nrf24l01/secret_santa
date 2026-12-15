@@ -26,7 +26,7 @@ func newSvc(t *testing.T) (*Service, *db.DB, *clock.Fake) {
 
 func seedDrawnGame(t *testing.T, d *db.DB) int64 {
 	t.Helper()
-	res, err := d.Exec(`INSERT INTO games (title, status, timezone, registration_deadline, gift_deadline, created_at, updated_at) VALUES ('g','ACTIVE','UTC',1,2,1,1)`)
+	res, err := d.Exec(`INSERT INTO games (title, status, timezone, registration_deadline, gift_deadline, created_at, updated_at) VALUES ('g','ACTIVE','UTC',?, ?,1,1)`, time.Now().Add(48*time.Hour).UnixMilli(), time.Now().Add(720*time.Hour).UnixMilli())
 	if err != nil {
 		t.Fatal(err)
 	}

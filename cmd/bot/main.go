@@ -67,8 +67,12 @@ func main() {
 		}
 	}
 
-	hub := handlers.NewHub(d, clockReal{}, client, admins, cfg.SuperAdmins, logger)
-	if err := client.SetCommandSets(context.Background(), handlers.CommandSetsToTelegram(hub.CommandSets())); err != nil {
+	hub, err := handlers.NewHub(d, clockReal{}, client, admins, cfg.SuperAdmins, logger)
+	if err != nil {
+		logger.Error("templates.loaded", slog.String("error_kind", logx.SafeErr(err)))
+		os.Exit(1)
+	}
+	if err := client.SetCommandSets(context.Background(), buildCommandScopes(hub, admins, cfg.SuperAdmins)); err != nil {
 		logger.Warn("telegram.commands.failed", slog.String("error_kind", logx.SafeErr(err)))
 	}
 
@@ -76,6 +80,26 @@ func main() {
 		return hub.RenderPayload(templateID, payload)
 	}
 	outbox := worker.NewOutbox(d.DB, client, renderer, clockReal{}, logger)
+	// Record per-message delivery state for anonymous chat messages.
+	outbox.SetOnDelivered(func(ctx context.Context, replyRef int64, ok bool) {
+		state := "SENT"
+		if !ok {
+			state = "FAILED"
+		}
+		_, _ = d.ExecContext(ctx, `UPDATE chat_messages SET delivery_state=?, delivered_at=? WHERE id=?`, state, time.Now().UnixMilli(), replyRef)
+	})
+	// Revalidate relevance before sending: cancelled/finished games never
+	// receive stale actionable notifications (spec sections 10, 15).
+	outbox.SetRevalidator(func(ctx context.Context, gameID int64, notifType string) bool {
+		if gameID == 0 || notifType == "SYSTEM" {
+			return true
+		}
+		var status string
+		if err := d.QueryRowContext(ctx, `SELECT status FROM games WHERE id=?`, gameID).Scan(&status); err != nil {
+			return false
+		}
+		return status == "DRAFT" || status == "REGISTRATION" || status == "WAITING" || status == "ACTIVE"
+	})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -84,6 +108,7 @@ func main() {
 	router := telegram.NewRouter(d.DB, func(ctx context.Context, tx telegram.DBTX, env telegram.Envelope) error {
 		return hub.HandleEnvelopeTx(ctx, tx, env)
 	}, logger)
+	router.SetAfterCommit(hub.Flush)
 	poller := telegram.NewPoller(client, router.Handle, logger)
 
 	scheduler := hub.Scheduler()
@@ -101,6 +126,25 @@ func main() {
 	// Give workers a grace period to finish/leave recoverable leases.
 	time.Sleep(2 * time.Second)
 	logger.Info("app.shutdown.completed", slog.String("event", "app.shutdown.completed"), slog.String("component", "app"))
+}
+
+// buildCommandScopes publishes user commands to everyone and admin/super-admin
+// commands as per-chat scopes for the configured role holders (spec 11.2).
+func buildCommandScopes(hub *handlers.Hub, admins, superAdmins []int64) []telegram.CommandScopeSet {
+	sets := handlers.CommandSetsToTelegram(hub.CommandSets())
+	user, admin, super := sets[0], sets[1], sets[2]
+	out := []telegram.CommandScopeSet{user}
+	seen := map[int64]bool{}
+	for _, id := range admins {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, telegram.CommandScopeSet{Scope: fmt.Sprintf("chat:%d", id), Commands: admin.Commands})
+		}
+	}
+	for _, id := range superAdmins {
+		out = append(out, telegram.CommandScopeSet{Scope: fmt.Sprintf("chat:%d", id), Commands: super.Commands})
+	}
+	return out
 }
 
 // clockReal is the production clock.

@@ -10,6 +10,7 @@ import (
 	"santa/internal/domain"
 	"santa/internal/logx"
 	"santa/internal/repository"
+	"santa/internal/telegram"
 	"santa/internal/worker"
 )
 
@@ -267,7 +268,7 @@ func (s *Service) notifyRegistered(ctx context.Context, q repository.DBTX, g dom
 		return err
 	}
 	defer rows.Close()
-	return enqueueTo(ctx, s.db, rows, g.ID, templateID, payload, idempotency)
+	return enqueueTo(ctx, q, rows, g.ID, templateID, payload, idempotency)
 }
 
 // notifyNotReady enqueues a reminder for active participants whose gift is
@@ -280,7 +281,7 @@ func (s *Service) notifyNotReady(ctx context.Context, q repository.DBTX, g domai
 		return err
 	}
 	defer rows.Close()
-	return enqueueTo(ctx, s.db, rows, g.ID, templateID, payload, idempotency)
+	return enqueueTo(ctx, q, rows, g.ID, templateID, payload, idempotency)
 }
 
 func enqueueTo(ctx context.Context, d interface {
@@ -296,10 +297,18 @@ func enqueueTo(ctx context.Context, d interface {
 		}
 		chatIDs = append(chatIDs, chatID)
 	}
+	var kb telegram.InlineKeyboard
+	switch templateID {
+	case "reminders.gift_deadline":
+		kb = worker.KB([]telegram.Button{{Text: "Подарок готов", Data: "gift:ready"}, {Text: "Мои пожелания", Data: "btn:my_wishes"}})
+	case "reminders.registration", "game.closed", "game.finished_notice", "game.cancelled_notice":
+		kb = worker.KB([]telegram.Button{{Text: "Главное меню", Data: "btn:main_menu"}})
+	}
 	for _, chatID := range chatIDs {
 		if _, err := worker.Enqueue(ctx, d, worker.Notification{
 			GameID: gameID, TelegramChatID: chatID, Type: "REMINDER", TemplateID: templateID,
 			Payload: []byte(payload), Idempotency: idempotency + "_" + fmt.Sprint(chatID),
+			Keyboard: kb,
 		}); err != nil {
 			return err
 		}

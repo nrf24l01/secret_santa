@@ -248,8 +248,11 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return nil
 	}
 	var replyTo *int64
-	_ = toSanta // routing is derived from the assignment, not the button
-	msgID, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, replyTo)
+	target := chat.TargetRecipient
+	if toSanta {
+		target = chat.TargetSanta
+	}
+	msgID, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, target, replyTo)
 	if err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
@@ -270,7 +273,7 @@ func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelop
 		_ = session.ClearTxf(ctx, tx, userID)
 		return nil
 	}
-	if _, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, &replyID); err != nil {
+	if _, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, chat.TargetSanta, &replyID); err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)

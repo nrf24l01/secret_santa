@@ -37,7 +37,15 @@ type timeNow = time.Time
 type timeVal = time.Time
 
 // Hub wires transport envelopes to services and renders responses.
+// Outbound is one rendered message buffered until the transaction commits.
+type Outbound struct {
+	ChatID int64
+	HTML   string
+	KB     telegram.InlineKeyboard
+}
+
 type Hub struct {
+	pending  []Outbound
 	db       *db.DB
 	clk      clock.Clock
 	sender   Sender
@@ -65,20 +73,18 @@ type Sender interface {
 }
 
 // NewHub builds the handler hub.
-func NewHub(d *db.DB, clk clock.Clock, sender Sender, admins, superAdmins []int64, log *slog.Logger) *Hub {
+func NewHub(d *db.DB, clk clock.Clock, sender Sender, admins, superAdmins []int64, log *slog.Logger) (*Hub, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	tplDir := templatesDir()
 	bundle, err := messages.Load(tplDir)
 	if err != nil {
-		log.Error("templates.loaded", slog.String("error_kind", logx2(err)))
-		bundle = nil
+		// Invalid initial templates must fail startup (spec section 12.2).
+		return nil, fmt.Errorf("handlers: %v", err)
 	}
 	at := messages.NewAtomic()
-	if bundle != nil {
-		at.Swap(bundle)
-	}
+	at.Swap(bundle)
 	h := &Hub{
 		db: d, clk: clk, sender: sender, tplDir: tplDir,
 		sessions:       session.NewStore(d.DB, clk),
@@ -97,7 +103,7 @@ func NewHub(d *db.DB, clk clock.Clock, sender Sender, admins, superAdmins []int6
 	h.drawSvc = draw.NewService(d.DB, clk, draw.CryptoRand{}, adminUnion(admins, superAdmins), log)
 	h.rulesSvc = rules.NewService(d.DB, clk, log)
 	h.giftSvc = gift.NewService(d.DB, clk, log)
-	return h
+	return h, nil
 }
 
 func logx2(err error) string { return fmt.Sprint(err) }
@@ -171,24 +177,38 @@ func replyKeyboard(b *messages.Bundle, keys ...string) telegram.InlineKeyboard {
 
 func itoa(v int64) string { return fmt.Sprint(v) }
 
-// Render sends rendered HTML to a chat.
+// Render renders HTML into the outbound buffer; messages are sent only
+// after the surrounding transaction commits (no network in transactions).
 func (h *Hub) Render(ctx context.Context, chatID int64, templateID string, data any, kb telegram.InlineKeyboard) error {
 	b := h.bundle.Get()
 	if b == nil {
-		return fmt.Errorf("templates not loaded")
+		return telegram.Permanent(fmt.Errorf("templates not loaded"))
 	}
 	html, err := b.Render(templateID, data)
 	if err != nil {
-		return err
+		return telegram.Permanent(err)
 	}
-	_, err = h.sender.SendMessage(ctx, chatID, html, kb)
-	return err
+	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb})
+	return nil
 }
 
-// RenderText sends pre-rendered HTML (composed by trusted code paths).
+// RenderText buffers pre-rendered HTML (composed by trusted code paths).
 func (h *Hub) RenderText(ctx context.Context, chatID int64, html string, kb telegram.InlineKeyboard) error {
-	_, err := h.sender.SendMessage(ctx, chatID, html, kb)
-	return err
+	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb})
+	return nil
+}
+
+// Flush sends all buffered messages after the transaction committed.
+func (h *Hub) Flush(ctx context.Context) error {
+	pending := h.pending
+	h.pending = nil
+	var firstErr error
+	for _, o := range pending {
+		if _, err := h.sender.SendMessage(ctx, o.ChatID, o.HTML, o.KB); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // answerCallback acknowledges a callback query promptly.
@@ -309,7 +329,10 @@ func (h *Hub) HandleEnvelope(ctx context.Context, env Envelope) error {
 	if err := h.dispatch(ctx, tx, env, userID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return h.Flush(ctx)
 }
 
 func (h *Hub) dispatch(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {

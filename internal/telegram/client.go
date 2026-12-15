@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -164,16 +165,19 @@ type BotCommand struct {
 	Description string
 }
 
-// SetCommandSets publishes all command scopes.
+// SetCommandSets publishes all command scopes. Scope values: "default" or
+// "chat:<telegram_id>" (per-chat scopes keep admin commands out of user
+// menus; authorization is enforced independently of visibility).
 func (c *Client) SetCommandSets(ctx context.Context, sets []CommandScopeSet) error {
 	for _, s := range sets {
 		var scope models.BotCommandScope
-		switch s.Scope {
-		case "all_private_admins":
-			scope = &models.BotCommandScopeAllChatAdministrators{}
-		case "all_private_super_admins":
-			scope = &models.BotCommandScopeAllPrivateChats{}
-		default:
+		if strings.HasPrefix(s.Scope, "chat:") {
+			id, err := strconv.ParseInt(strings.TrimPrefix(s.Scope, "chat:"), 10, 64)
+			if err != nil {
+				return fmt.Errorf("telegram: bad chat scope %q", s.Scope)
+			}
+			scope = &models.BotCommandScopeChat{ChatID: id}
+		} else {
 			scope = &models.BotCommandScopeDefault{}
 		}
 		cmds := make([]models.BotCommand, 0, len(s.Commands))

@@ -12,6 +12,7 @@ import (
 	"santa/internal/domain"
 	"santa/internal/logx"
 	"santa/internal/repository"
+	"santa/internal/telegram"
 	"santa/internal/worker"
 )
 
@@ -99,16 +100,18 @@ func (s *Service) Join(ctx context.Context, tx repository.DBTX, u User, userID, 
 		case domain.PartExcluded:
 			return Result{}, fmt.Errorf("registration: participation was revoked by an administrator")
 		case domain.PartWithdrawn:
-			if _, err := tx.ExecContext(ctx, `
+			res, err := tx.ExecContext(ctx, `
 				UPDATE participants SET status=?, registered_at=?, updated_at=?,
 				membership_version=membership_version+1 WHERE id=?`,
-				domain.PartRegistered, now, now, existing.id); err != nil {
+				domain.PartRegistered, now, now, existing.id)
+			if err != nil {
 				return Result{}, err
 			}
+			ver, _ := res.RowsAffected()
 			count, _ := s.registeredCount(ctx, tx, gameID)
 			if err := s.notifyAdmins(ctx, tx, gameID, "admin.participant_rejoined", AdminParticipantDTO{
 				Name: u.DisplayName, Username: u.Username, Count: count,
-			}, fmt.Sprintf("rejoin_%d_%d", gameID, existing.id)); err != nil {
+			}, fmt.Sprintf("rejoin_%d_%d_%d", gameID, existing.id, ver)); err != nil {
 				return Result{}, err
 			}
 			s.log.Info("registration.rejoined", logx.Event("registration.rejoined"), logx.Component("registration"), slog.Int("roster_size", count))
@@ -167,15 +170,17 @@ func (s *Service) Withdraw(ctx context.Context, tx repository.DBTX, userID, game
 		return Result{}, fmt.Errorf("registration: not registered")
 	}
 	now := s.clk.Now().UnixMilli()
-	if _, err := tx.ExecContext(ctx, `
+	resW, err := tx.ExecContext(ctx, `
 		UPDATE participants SET status=?, updated_at=?, membership_version=membership_version+1 WHERE id=?`,
-		domain.PartWithdrawn, now, p.id); err != nil {
+		domain.PartWithdrawn, now, p.id)
+	if err != nil {
 		return Result{}, err
 	}
+	verW, _ := resW.RowsAffected()
 	count, _ := s.registeredCount(ctx, tx, gameID)
 	if err := s.notifyAdmins(ctx, tx, gameID, "admin.participant_left", AdminParticipantDTO{
 		Name: displayName(ctx, tx, userID), Count: count,
-	}, fmt.Sprintf("withdraw_%d_%d", gameID, p.id)); err != nil {
+	}, fmt.Sprintf("withdraw_%d_%d_%d", gameID, p.id, verW)); err != nil {
 		return Result{}, err
 	}
 	s.log.Info("registration.withdrawn", logx.Event("registration.withdrawn"), logx.Component("registration"), slog.Int("roster_size", count))
@@ -239,10 +244,14 @@ func (s *Service) notifyAdmins(ctx context.Context, tx repository.DBTX, gameID i
 	if err != nil {
 		return err
 	}
+	kb := worker.KB(
+		[]telegram.Button{{Text: "Карточка участника", Data: "adm:participants"}, {Text: "Список участников", Data: "adm:participants"}},
+	)
 	for _, chatID := range s.admins {
 		if _, err := worker.Enqueue(ctx, tx, worker.Notification{
 			GameID: gameID, TelegramChatID: chatID, Type: "MEMBERSHIP", TemplateID: templateID,
 			Payload: payload, Idempotency: idempotency + "_" + fmt.Sprint(chatID),
+			Keyboard: kb,
 		}); err != nil {
 			return err
 		}

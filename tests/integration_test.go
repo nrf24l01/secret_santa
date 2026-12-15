@@ -40,7 +40,10 @@ func TestFullLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	clk := clock.NewFake(time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
-	hub := handlers.NewHub(d, clk, tg, []int64{500}, []int64{900}, nil)
+	hub, err := handlers.NewHub(d, clk, tg, []int64{500}, []int64{900}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 
 	env := func(chatID int64, text string, from int64) telegram.Envelope {
@@ -137,7 +140,10 @@ func TestFullLifecycle(t *testing.T) {
 	if assignments2 != 3 {
 		t.Fatalf("assignments lost after restart: %d", assignments2)
 	}
-	hub2 := handlers.NewHub(d2, clk, tg, []int64{500}, []int64{900}, nil)
+	hub2, err := handlers.NewHub(d2, clk, tg, []int64{500}, []int64{900}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Anonymous chat: A writes recipient, recipient replies.
 	if err := hub2.HandleEnvelope(ctx, cb(100, "chat:to_recipient", 100)); err != nil {

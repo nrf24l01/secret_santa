@@ -14,6 +14,7 @@ import (
 	"santa/internal/domain"
 	"santa/internal/logx"
 	"santa/internal/repository"
+	"santa/internal/telegram"
 	"santa/internal/worker"
 )
 
@@ -136,7 +137,7 @@ func (s *Service) loadRoster(ctx context.Context, q repository.DBTX, gameID int6
 }
 
 // buildRules constructs the legal-edge graph from persisted restrictions.
-func (s *Service) buildRules(ctx context.Context, q repository.DBTX, roster []participantRow) *Rules {
+func (s *Service) buildRules(ctx context.Context, q repository.DBTX, roster []participantRow) (*Rules, error) {
 	n := len(roster)
 	r := NewRules(n)
 	idx := make(map[int64]int, n)
@@ -153,36 +154,48 @@ func (s *Service) buildRules(ctx context.Context, q repository.DBTX, roster []pa
 		SELECT m.participant_id, m.direction, m.mode
 		FROM assignment_rule_modes m
 		WHERE m.game_id = (SELECT game_id FROM participants WHERE id=?)`, roster[0].id)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var pid int64
-			var dir, mode string
-			if rows.Scan(&pid, &dir, &mode) == nil {
-				if modes[pid] == nil {
-					modes[pid] = map[string]string{}
-				}
-				modes[pid][dir] = mode
-			}
+	if err != nil {
+		return nil, fmt.Errorf("draw: load rule modes: %w", err)
+	}
+	for rows.Next() {
+		var pid int64
+		var dir, mode string
+		if err := rows.Scan(&pid, &dir, &mode); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("draw: scan rule modes: %w", err)
 		}
+		if modes[pid] == nil {
+			modes[pid] = map[string]string{}
+		}
+		modes[pid][dir] = mode
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("draw: rule modes: %w", err)
 	}
 	members := map[int64]map[string][]int64{}
 	rows2, err := q.QueryContext(ctx, `
 		SELECT m.participant_id, m.direction, m.allowed_participant_id
 		FROM assignment_rule_members m
 		WHERE m.game_id = (SELECT game_id FROM participants WHERE id=?)`, roster[0].id)
-	if err == nil {
-		defer rows2.Close()
-		for rows2.Next() {
-			var pid, allowed int64
-			var dir string
-			if rows2.Scan(&pid, &dir, &allowed) == nil {
-				if members[pid] == nil {
-					members[pid] = map[string][]int64{}
-				}
-				members[pid][dir] = append(members[pid][dir], allowed)
-			}
+	if err != nil {
+		return nil, fmt.Errorf("draw: load rule members: %w", err)
+	}
+	for rows2.Next() {
+		var pid, allowed int64
+		var dir string
+		if err := rows2.Scan(&pid, &dir, &allowed); err != nil {
+			rows2.Close()
+			return nil, fmt.Errorf("draw: scan rule members: %w", err)
 		}
+		if members[pid] == nil {
+			members[pid] = map[string][]int64{}
+		}
+		members[pid][dir] = append(members[pid][dir], allowed)
+	}
+	rows2.Close()
+	if err := rows2.Err(); err != nil {
+		return nil, fmt.Errorf("draw: rule members: %w", err)
 	}
 	for i, p := range roster {
 		if modes[p.id]["OUTGOING"] == "ALLOWLIST" {
@@ -204,7 +217,7 @@ func (s *Service) buildRules(ctx context.Context, q repository.DBTX, roster []pa
 			r.SetIncoming(i, set)
 		}
 	}
-	return r
+	return r, nil
 }
 
 // StartGame runs the full draw with snapshot revalidation and atomic commit.
@@ -224,7 +237,10 @@ func (s *Service) StartGame(ctx context.Context, q repository.DBTX, fp Fingerpri
 	start := time.Now()
 
 	// Solve outside any write transaction, bounded by the default budget.
-	rules := s.buildRules(ctx, q, snap.roster)
+	rules, err := s.buildRules(ctx, q, snap.roster)
+	if err != nil {
+		return Outcome{}, err
+	}
 	budget := NewExpansionsBudget()
 	solver := NewSolver(ctx, rules, s.rnd, budget)
 	cycle, result, err := solver.Solve(len(snap.roster))
@@ -314,7 +330,10 @@ func (s *Service) commit(ctx context.Context, q repository.DBTX, snap snapshot, 
 		}
 	}
 	// Revalidate every candidate edge against the current constraints.
-	currentRules := s.buildRules(ctx, tx, roster)
+	currentRules, err := s.buildRules(ctx, tx, roster)
+	if err != nil {
+		return 0, err
+	}
 	for i := range cycle {
 		from := roster[cycle[i]].id
 		to := roster[cycle[(i+1)%len(cycle)]].id
@@ -378,11 +397,17 @@ func (s *Service) commit(ctx context.Context, q repository.DBTX, snap snapshot, 
 			"Timezone":          g.timezone,
 		}
 		payload, _ := json.Marshal(dto)
+		kb := worker.KB(
+			[]telegram.Button{{Text: "Пожелания получателя", Data: "wish:recipient"}},
+			[]telegram.Button{{Text: "Написать получателю", Data: "chat:to_recipient"}, {Text: "Написать Тайному Санте", Data: "chat:to_santa"}},
+			[]telegram.Button{{Text: "Мои пожелания", Data: "btn:my_wishes"}, {Text: "Главное меню", Data: "btn:main_menu"}},
+		)
 		if _, err := worker.Enqueue(ctx, tx, worker.Notification{
 			GameID: snap.game.id, TelegramChatID: giver.chatID, Type: "ASSIGNMENT",
 			TemplateID: "game.assignment", Payload: payload,
 			Idempotency: fmt.Sprintf("assign_%d_%d", snap.game.id, giver.id),
 			StreamKey:   fmt.Sprintf("assignment_%d", assignmentID), Sequence: 1,
+			Keyboard: kb,
 		}); err != nil {
 			return 0, err
 		}
@@ -446,7 +471,10 @@ func (s *Service) Preview(ctx context.Context, q repository.DBTX, gameID int64) 
 	if len(roster) < 3 {
 		return "INFEASIBLE", "участников меньше трёх", nil
 	}
-	rules := s.buildRules(ctx, q, roster)
+	rules, err := s.buildRules(ctx, q, roster)
+	if err != nil {
+		return "", "", err
+	}
 	budget := NewExpansionsBudget()
 	solver := NewSolver(ctx, rules, s.rnd, budget)
 	cycle, result, err := solver.Solve(len(roster))

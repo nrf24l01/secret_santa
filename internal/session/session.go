@@ -30,6 +30,7 @@ const (
 	StateAdminAwaitingRules          State = "ADMIN_AWAITING_RULES"
 	StateAdminAwaitingBroadcast      State = "ADMIN_AWAITING_BROADCAST"
 	StateAdminAwaitingKick           State = "ADMIN_AWAITING_KICK"
+	StateAdminAwaitingDrawConfirm    State = "ADMIN_AWAITING_DRAW_CONFIRM"
 	StateSuperadminEditRule          State = "SUPERADMIN_EDIT_ASSIGNMENT_RULE"
 	StateSuperadminSearchParticipant State = "SUPERADMIN_SEARCH_PARTICIPANT"
 )

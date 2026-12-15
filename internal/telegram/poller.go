@@ -2,6 +2,8 @@ package telegram
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -12,6 +14,16 @@ import (
 
 // UpdateHandler processes one raw Telegram update.
 type UpdateHandler func(ctx context.Context, u models.Update) error
+
+// ErrPermanent marks updates that can never succeed (unknown template,
+// malformed callback, stale reference). They are acknowledged without side
+// effects instead of stalling the polling cursor (spec section 14).
+var ErrPermanent = errors.New("permanent update failure")
+
+// Permanent wraps err as a permanent update failure.
+func Permanent(err error) error {
+	return fmt.Errorf("%w: %v", ErrPermanent, err)
+}
 
 // Poller fetches updates by long polling and hands them to the handler.
 // The acknowledged offset only advances past updates whose handler returned
@@ -70,6 +82,15 @@ func (p *Poller) Run(ctx context.Context) {
 		stop := false
 		for _, u := range updates {
 			if err := p.handler(ctx, u); err != nil {
+				if errors.Is(err, ErrPermanent) {
+					// Acknowledge permanently failed updates so the cursor
+					// advances; only transient failures stall redelivery.
+					p.log.Warn("auth.denied",
+						logx.Event("update.rejected"), logx.Component("telegram"),
+						slog.String("error_kind", logx.SafeErr(err)))
+					offset = u.ID + 1
+					continue
+				}
 				p.log.Warn("telegram.update.failed",
 					logx.Event("telegram.update.failed"), logx.Component("telegram"),
 					slog.String("error_kind", logx.SafeErr(err)))
