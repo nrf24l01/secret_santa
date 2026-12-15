@@ -124,9 +124,9 @@ func registryFixtures() map[string][]any {
 			ChatIncomingDTO{Text: "Обычно L", SenderName: "Александр"},
 			ChatIncomingDTO{Text: "", SenderName: "Александр", PhotoFileID: "AgACAgIAAx"},
 		},
-		"chat.status_queued": {struct{}{}},
-		"chat.status_sent":   {struct{}{}},
-		"chat.status_failed": {struct{}{}},
+		"chat.status_queued": {ChatStatusDTO{}},
+		"chat.status_sent":   {ChatStatusDTO{Text: "Привет"}},
+		"chat.status_failed": {ChatStatusDTO{Text: "Привет", HasPhoto: true}},
 		"game.deadline_changed": {
 			DeadlineChangedDTO{},
 			DeadlineChangedDTO{OldDeadline: 1000000, NewDeadline: 2000000, Timezone: "UTC"},

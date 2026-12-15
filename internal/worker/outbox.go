@@ -278,7 +278,16 @@ func (o *Outbox) editChatStatus(ctx context.Context, c claimRecord, templateID s
 	if c.statusMsgID == 0 {
 		return
 	}
-	html, err := o.render(ctx, templateID, []byte("{}"))
+	// The chat payload carries Text + PhotoFileID; the status template
+	// echoes the text and marks the image.
+	var src struct {
+		Text        string `json:"Text"`
+		PhotoFileID string `json:"PhotoFileID"`
+	}
+	_ = json.Unmarshal([]byte(c.payload), &src)
+	dto := map[string]any{"Text": src.Text, "HasPhoto": src.PhotoFileID != ""}
+	dtoJSON, _ := json.Marshal(dto)
+	html, err := o.render(ctx, templateID, dtoJSON)
 	if err != nil {
 		o.log.Debug("outbox.status.render_failed", logx.Event("outbox.failed"), logx.Component("outbox"))
 		return

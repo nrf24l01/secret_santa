@@ -248,12 +248,12 @@ func parseChatSessionPayload(payload string) (replyID, promptMsgID int64) {
 // editChatStatus buffers an in-place edit of the prompt message into the
 // given status template. When the prompt is unknown a fresh status message
 // is sent instead.
-func (h *Hub) editChatStatus(ctx context.Context, env Envelope, promptMsgID int64) error {
+func (h *Hub) editChatStatus(ctx context.Context, env Envelope, promptMsgID int64, text string, hasPhoto bool) error {
 	b := h.bundle.Get()
 	if b == nil {
 		return nil
 	}
-	html, err := b.Render("chat.status_queued", struct{}{})
+	html, err := b.Render("chat.status_queued", messages.ChatStatusDTO{Text: text, HasPhoto: hasPhoto})
 	if err != nil {
 		return nil
 	}
@@ -298,7 +298,7 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 	}
 	_ = msgID
 	_ = session.ClearTxf(ctx, tx, userID)
-	return h.editChatStatus(ctx, env, promptMsgID)
+	return h.editChatStatus(ctx, env, promptMsgID, text, env.PhotoFileID != "")
 }
 
 // sendChatReply consumes reply free text bound to a message reference.
@@ -329,7 +329,7 @@ func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelop
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
-	return h.editChatStatus(ctx, env, promptMsgID)
+	return h.editChatStatus(ctx, env, promptMsgID, text, env.PhotoFileID != "")
 }
 
 // showStatus renders game status for participants.

@@ -107,14 +107,14 @@ func TestChatStatusEditFlow(t *testing.T) {
 	defer rec.mu.Unlock()
 	foundEdit := false
 	for _, e := range rec.edits {
-		if strings.Contains(e, "в очереди") {
+		if strings.Contains(e, "Отправляем ваше сообщение") && strings.Contains(e, "привет") {
 			foundEdit = true
 		}
 	}
 	if !foundEdit {
-		t.Errorf("prompt must be edited to queued status, edits: %v", rec.edits)
+		t.Errorf("prompt must be edited to the queued status echoing the text, edits: %v", rec.edits)
 	}
-	if strings.Contains(rec.last, "в очереди") {
+	if strings.Contains(rec.last, "Отправляем ваше сообщение") {
 		t.Errorf("queued status must not be sent as a new message: %q", rec.last)
 	}
 }

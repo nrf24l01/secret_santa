@@ -63,7 +63,18 @@ func decodePayload(templateID string, payload json.RawMessage) (any, error) {
 	case "game.cancelled_notice":
 		target = &messages.GameCancelledDTO{}
 	case "chat.status_queued", "chat.status_sent", "chat.status_failed":
-		return struct{}{}, nil
+		// The stored chat payload carries Text + PhotoFileID; the status
+		// line echoes the text and marks the image.
+		var src struct {
+			Text        string `json:"Text"`
+			PhotoFileID string `json:"PhotoFileID"`
+		}
+		if len(payload) > 0 && string(payload) != "{}" {
+			if err := json.Unmarshal(payload, &src); err != nil {
+				return nil, fmt.Errorf("payload: decode: %w", err)
+			}
+		}
+		return messages.ChatStatusDTO{Text: src.Text, HasPhoto: src.PhotoFileID != ""}, nil
 	case "superadmin.draw_blocked", "superadmin.feasible", "superadmin.infeasible", "superadmin.search_limit":
 		return struct{}{}, nil
 	default:

@@ -88,6 +88,13 @@ type ChatComposeDTO struct {
 	ToSanta       bool
 }
 
+// ChatStatusDTO is the sender's editable status line. It echoes the
+// outgoing message text and marks an attached image.
+type ChatStatusDTO struct {
+	Text     string
+	HasPhoto bool
+}
+
 // ChatIncomingDTO renders an incoming anonymous message. The sender DTO
 // carries the display name only — never IDs, usernames, or links.
 // PhotoFileID is non-empty when the message carries an image; the renderer
