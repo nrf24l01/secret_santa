@@ -76,10 +76,10 @@ templates:
   admin.participant_left: ru/admin/participant_left.tmpl
   chat.incoming_from_santa: ru/chat/incoming_from_santa.tmpl
   chat.incoming_from_recipient: ru/chat/incoming_from_recipient.tmpl
-  chat.queued: ru/chat/queued.tmpl
+  chat.status_queued: ru/chat/status_queued.tmpl
   superadmin.draw_blocked: ru/superadmin/draw_blocked.tmpl
   superadmin.feasible: ru/superadmin/feasible.tmpl
   superadmin.infeasible: ru/superadmin/infeasible.tmpl
   superadmin.search_limit: ru/superadmin/search_limit.tmpl
-  chat.sent: ru/chat/sent.tmpl
-  chat.delivery_failed: ru/chat/delivery_failed.tmpl
+  chat.status_sent: ru/chat/status_sent.tmpl
+  chat.status_failed: ru/chat/status_failed.tmpl

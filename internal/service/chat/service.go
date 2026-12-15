@@ -72,7 +72,7 @@ func NewService(d *sql.DB, clk clock.Clock, log *slog.Logger) *Service {
 // replyTo may be nil (fresh message) or an internal message ID the actor
 // received in the same conversation. photoFileID is an optional Telegram
 // file ID of the image to attach (empty = text-only message).
-func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipantID int64, text string, target Target, photoFileID string, replyTo *int64) (int64, error) {
+func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipantID int64, text string, target Target, photoFileID string, statusMsgRef int64, replyTo *int64) (int64, error) {
 	if len([]rune(text)) > MaxLength {
 		return 0, fmt.Errorf("chat: message exceeds %d characters", MaxLength)
 	}

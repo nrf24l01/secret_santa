@@ -98,15 +98,6 @@ type ChatIncomingDTO struct {
 	PhotoFileID string
 }
 
-// ChatQueuedDTO acknowledges queueing.
-type ChatQueuedDTO struct{}
-
-// ChatSentDTO confirms delivery.
-type ChatSentDTO struct{}
-
-// ChatDeliveryFailedDTO is the generic failure notice for the sender.
-type ChatDeliveryFailedDTO struct{}
-
 // DeadlineChangedDTO shows old and new deadlines.
 type DeadlineChangedDTO struct {
 	OldDeadline int64

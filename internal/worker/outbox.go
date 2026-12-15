@@ -32,6 +32,7 @@ type Notification struct {
 	ReplyRef       int64 // internal reference (e.g. chat_messages.id) for delivery state
 	Keyboard       telegram.InlineKeyboard
 	PhotoFileID    string // Telegram file ID when the notification carries an image
+	StatusMsgID    int64  // editable status line shown to the sender (chat)
 }
 
 // Sender delivers rendered messages and returns the Telegram message ID.
@@ -40,6 +41,8 @@ type Sender interface {
 	// SendPhoto delivers an image by Telegram file ID with an optional
 	// HTML caption; empty caption sends the image alone.
 	SendPhoto(ctx context.Context, chatID int64, fileID, caption string, kb telegram.InlineKeyboard) (int64, error)
+	// EditMessage replaces the text of a previously sent bot message.
+	EditMessage(ctx context.Context, chatID, msgID int64, html string) error
 }
 
 // RenderFunc renders a stored payload snapshot through the trusted bundle.
@@ -57,6 +60,7 @@ type claimRecord struct {
 	replyRef    int64
 	keyboard    string
 	photoFileID string
+	statusMsgID int64
 }
 
 // Outbox delivers queued notifications with retries and stream ordering.
@@ -124,10 +128,10 @@ func Enqueue(ctx context.Context, tx Enqueuer, n Notification) (int64, error) {
 	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO notifications
-			(game_id, telegram_chat_id, type, template_id, payload, idempotency_key, stream_key, sequence, status, created_at, updated_at, keyboard, reply_ref, photo_file_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)
+			(game_id, telegram_chat_id, type, template_id, payload, idempotency_key, stream_key, sequence, status, created_at, updated_at, keyboard, reply_ref, photo_file_id, status_msg_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (idempotency_key) DO NOTHING`,
-		n.GameID, n.TelegramChatID, n.Type, n.TemplateID, string(n.Payload), n.Idempotency, n.StreamKey, n.Sequence, now, now, string(kbJSON), n.ReplyRef, n.PhotoFileID)
+		n.GameID, n.TelegramChatID, n.Type, n.TemplateID, string(n.Payload), n.Idempotency, n.StreamKey, n.Sequence, now, now, string(kbJSON), n.ReplyRef, n.PhotoFileID, n.StatusMsgID)
 	if err != nil {
 		return 0, fmt.Errorf("outbox: enqueue: %w", err)
 	}
@@ -166,7 +170,7 @@ func (o *Outbox) Run(ctx context.Context) {
 func (o *Outbox) ProcessOnce(ctx context.Context) error {
 	now := o.clk.Now().UnixMilli()
 	rows, err := o.db.QueryContext(ctx, `
-		SELECT id, telegram_chat_id, template_id, payload, stream_key, sequence, game_id, COALESCE(reply_ref,0), keyboard, COALESCE(photo_file_id,'')
+		SELECT id, telegram_chat_id, template_id, payload, stream_key, sequence, game_id, COALESCE(reply_ref,0), keyboard, COALESCE(photo_file_id,''), COALESCE(status_msg_id,0)
 		FROM notifications
 		WHERE (status = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
 		   OR (status = 'PROCESSING' AND lease_until IS NOT NULL AND lease_until <= ?)
@@ -179,7 +183,7 @@ func (o *Outbox) ProcessOnce(ctx context.Context) error {
 		defer rows.Close()
 		for rows.Next() {
 			var c claimRecord
-			if err := rows.Scan(&c.id, &c.chatID, &c.templateID, &c.payload, &c.streamKey, &c.sequence, &c.gameID, &c.replyRef, &c.keyboard, &c.photoFileID); err != nil {
+			if err := rows.Scan(&c.id, &c.chatID, &c.templateID, &c.payload, &c.streamKey, &c.sequence, &c.gameID, &c.replyRef, &c.keyboard, &c.photoFileID, &c.statusMsgID); err != nil {
 				return fmt.Errorf("outbox: scan: %w", err)
 			}
 			batch = append(batch, c)
@@ -262,12 +266,35 @@ func (o *Outbox) deliver(ctx context.Context, c claimRecord) {
 	if sendErr == nil {
 		_ = o.markSent(ctx, c.id, msgID)
 		o.log.Info("outbox.sent", logx.Event("outbox.sent"), logx.Component("outbox"), slog.String("notification_type", c.templateID))
+		o.editChatStatus(ctx, c, "chat.status_sent")
 		return
 	}
-	o.handleSendError(ctx, c.id, sendErr)
+	o.handleSendError(ctx, c, sendErr)
 }
 
-func (o *Outbox) handleSendError(ctx context.Context, id int64, err error) {
+// editChatStatus updates the sender's editable status line after a terminal
+// delivery outcome for anonymous chat messages.
+func (o *Outbox) editChatStatus(ctx context.Context, c claimRecord, templateID string) {
+	if c.statusMsgID == 0 {
+		return
+	}
+	html, err := o.render(ctx, templateID, []byte("{}"))
+	if err != nil {
+		o.log.Debug("outbox.status.render_failed", logx.Event("outbox.failed"), logx.Component("outbox"))
+		return
+	}
+	editCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	err = o.sender.EditMessage(editCtx, c.chatID, c.statusMsgID, html)
+	cancel()
+	if err != nil {
+		// Editing may fail (message too old, chat cleared) — delivery state
+		// is already recorded; nothing else to do.
+		o.log.Debug("outbox.status.edit_failed", logx.Event("outbox.failed"), logx.Component("outbox"), slog.String("error_kind", logx.SafeErr(err)))
+	}
+}
+
+func (o *Outbox) handleSendError(ctx context.Context, c claimRecord, err error) {
+	id := c.id
 	var tmr *bot.TooManyRequestsError
 	attempts := o.attempts(ctx, id)
 	switch {
@@ -278,10 +305,12 @@ func (o *Outbox) handleSendError(ctx context.Context, id int64, err error) {
 	case errors.Is(err, bot.ErrorForbidden), errors.Is(err, bot.ErrorBadRequest):
 		_ = o.markFailed(ctx, id, logx.SafeErr(err))
 		o.log.Warn("outbox.failed", logx.Event("outbox.failed"), logx.Component("outbox"), slog.String("error_kind", logx.SafeErr(err)))
+		o.editChatStatus(ctx, c, "chat.status_failed")
 	default:
 		if attempts+1 >= o.maxAttempts {
 			_ = o.markFailed(ctx, id, logx.SafeErr(err))
 			o.log.Error("outbox.failed", logx.Event("outbox.failed"), logx.Component("outbox"), slog.String("error_kind", logx.SafeErr(err)))
+			o.editChatStatus(ctx, c, "chat.status_failed")
 			return
 		}
 		backoff := time.Duration(1<<uint(attempts)) * time.Second

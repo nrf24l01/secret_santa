@@ -228,10 +228,41 @@ func (h *Hub) startChatCompose(ctx context.Context, tx repository.DBTX, env Enve
 		state = sessionAwaitingChatSanta
 		dto.ToSanta = true
 	}
-	if err := h.sessions.SetTxf(ctx, tx, userID, state, "", g.ID); err != nil {
+	if err := h.sessions.SetTxf(ctx, tx, userID, state, "0|0", g.ID); err != nil {
 		return err
 	}
-	return h.Render(ctx, env.ChatID, "chat.compose", dto, replyKeyboard(h.bundle.Get(), "cancel"))
+	return h.RenderPrompt(ctx, env.ChatID, userID, "chat.compose", dto, replyKeyboard(h.bundle.Get(), "cancel"))
+}
+
+// parseChatSessionPayload decodes "<replyID>|<promptMsgID>" (also accepts
+// the legacy bare reply-ID format).
+func parseChatSessionPayload(payload string) (replyID, promptMsgID int64) {
+	parts := strings.SplitN(payload, "|", 2)
+	replyID = atoi64(parts[0])
+	if len(parts) == 2 {
+		promptMsgID = atoi64(parts[1])
+	}
+	return replyID, promptMsgID
+}
+
+// editChatStatus buffers an in-place edit of the prompt message into the
+// given status template. When the prompt is unknown a fresh status message
+// is sent instead.
+func (h *Hub) editChatStatus(ctx context.Context, env Envelope, promptMsgID int64) error {
+	b := h.bundle.Get()
+	if b == nil {
+		return nil
+	}
+	html, err := b.Render("chat.status_queued", struct{}{})
+	if err != nil {
+		return nil
+	}
+	if promptMsgID != 0 {
+		h.pending = append(h.pending, Outbound{ChatID: env.ChatID, HTML: html, EditOf: promptMsgID})
+		return nil
+	}
+	h.pending = append(h.pending, Outbound{ChatID: env.ChatID, HTML: html})
+	return nil
 }
 
 // sendChat consumes chat free text and routes it anonymously.
@@ -246,6 +277,12 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 		_ = session.ClearTxf(ctx, tx, userID)
 		return nil
 	}
+	sess, serr := h.sessions.GetTx(ctx, tx, userID)
+	if serr != nil {
+		return nil
+	}
+	sessionPayload := sess.Payload
+	_, promptMsgID := parseChatSessionPayload(sessionPayload)
 	var replyTo *int64
 	target := chat.TargetRecipient
 	if toSanta {
@@ -255,17 +292,17 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 	if env.PhotoFileID != "" && env.Caption != "" {
 		text = env.Caption // photo captions arrive as Caption, not Text
 	}
-	msgID, err := h.chatSvc.Send(ctx, tx, p.id, text, target, env.PhotoFileID, replyTo)
+	msgID, err := h.chatSvc.Send(ctx, tx, p.id, text, target, env.PhotoFileID, promptMsgID, replyTo)
 	if err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = msgID
 	_ = session.ClearTxf(ctx, tx, userID)
-	return h.Render(ctx, env.ChatID, "chat.queued", messages.ChatQueuedDTO{}, nil)
+	return h.editChatStatus(ctx, env, promptMsgID)
 }
 
 // sendChatReply consumes reply free text bound to a message reference.
-func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelope, userID int64, replyID int64) error {
+func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	g, err := h.currentGame(ctx, tx)
 	if err != nil {
 		_ = session.ClearTxf(ctx, tx, userID)
@@ -276,15 +313,23 @@ func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelop
 		_ = session.ClearTxf(ctx, tx, userID)
 		return nil
 	}
+	sess, serr := h.sessions.GetTx(ctx, tx, userID)
+	if serr != nil {
+		return nil
+	}
+	replyID, promptMsgID := parseChatSessionPayload(sess.Payload)
+	if replyID == 0 {
+		return nil
+	}
 	text := env.Text
 	if env.PhotoFileID != "" && env.Caption != "" {
 		text = env.Caption
 	}
-	if _, err := h.chatSvc.Send(ctx, tx, p.id, text, chat.TargetSanta, env.PhotoFileID, &replyID); err != nil {
+	if _, err := h.chatSvc.Send(ctx, tx, p.id, text, chat.TargetSanta, env.PhotoFileID, promptMsgID, &replyID); err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
-	return h.Render(ctx, env.ChatID, "chat.queued", messages.ChatQueuedDTO{}, nil)
+	return h.editChatStatus(ctx, env, promptMsgID)
 }
 
 // showStatus renders game status for participants.

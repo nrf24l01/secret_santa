@@ -38,10 +38,15 @@ type timeVal = time.Time
 
 // Hub wires transport envelopes to services and renders responses.
 // Outbound is one rendered message buffered until the transaction commits.
+// EditOf non-zero means the message edits a previously sent bot message
+// instead of sending a new one. CapturePromptFor stores the sent Telegram
+// message ID into that user's session payload (prompt binding).
 type Outbound struct {
-	ChatID int64
-	HTML   string
-	KB     telegram.InlineKeyboard
+	ChatID           int64
+	HTML             string
+	KB               telegram.InlineKeyboard
+	EditOf           int64
+	CapturePromptFor int64
 }
 
 type Hub struct {
@@ -69,6 +74,8 @@ type Hub struct {
 // Sender is the outbound message sink.
 type Sender interface {
 	SendMessage(ctx context.Context, chatID int64, html string, kb telegram.InlineKeyboard) (int64, error)
+	SendPhoto(ctx context.Context, chatID int64, fileID, caption string, kb telegram.InlineKeyboard) (int64, error)
+	EditMessage(ctx context.Context, chatID, msgID int64, html string) error
 	AnswerCallback(ctx context.Context, callbackID, text string) error
 }
 
@@ -193,6 +200,21 @@ func (h *Hub) Render(ctx context.Context, chatID int64, templateID string, data 
 	return nil
 }
 
+// RenderPrompt buffers the chat input prompt and binds its sent message ID
+// to the user's session so the reply can edit it into a status line.
+func (h *Hub) RenderPrompt(ctx context.Context, chatID, userID int64, templateID string, data any, kb telegram.InlineKeyboard) error {
+	b := h.bundle.Get()
+	if b == nil {
+		return telegram.Permanent(fmt.Errorf("templates not loaded"))
+	}
+	html, err := b.Render(templateID, data)
+	if err != nil {
+		return telegram.Permanent(err)
+	}
+	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb, CapturePromptFor: userID})
+	return nil
+}
+
 // RenderText buffers pre-rendered HTML (composed by trusted code paths).
 func (h *Hub) RenderText(ctx context.Context, chatID int64, html string, kb telegram.InlineKeyboard) error {
 	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb})
@@ -205,11 +227,41 @@ func (h *Hub) Flush(ctx context.Context) error {
 	h.pending = nil
 	var firstErr error
 	for _, o := range pending {
-		if _, err := h.sender.SendMessage(ctx, o.ChatID, o.HTML, o.KB); err != nil && firstErr == nil {
-			firstErr = err
+		if o.EditOf != 0 {
+			// In-place status update: edit the existing message.
+			if err := h.sender.EditMessage(ctx, o.ChatID, o.EditOf, o.HTML); err != nil && firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		msgID, err := h.sender.SendMessage(ctx, o.ChatID, o.HTML, o.KB)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if o.CapturePromptFor != 0 && msgID != 0 {
+			h.bindPromptToSession(ctx, o.CapturePromptFor, msgID)
 		}
 	}
 	return firstErr
+}
+
+// bindPromptToSession records the prompt message's Telegram ID in the
+// user's chat-session payload so the reply can be edited into a status
+// line. The payload format is "<replyID>|<promptMsgID>".
+func (h *Hub) bindPromptToSession(ctx context.Context, userID, promptMsgID int64) {
+	var payload string
+	if err := h.db.QueryRowContext(ctx, `SELECT payload FROM user_sessions WHERE user_id=?`, userID).Scan(&payload); err != nil {
+		return
+	}
+	reply := "0"
+	if parts := strings.SplitN(payload, "|", 2); len(parts) == 2 && parts[0] != "" {
+		reply = parts[0]
+	}
+	newPayload := reply + "|" + fmt.Sprint(promptMsgID)
+	_, _ = h.db.ExecContext(ctx, `UPDATE user_sessions SET payload=? WHERE user_id=?`, newPayload, userID)
 }
 
 // answerCallback acknowledges a callback query promptly.

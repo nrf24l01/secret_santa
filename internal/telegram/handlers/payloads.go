@@ -62,6 +62,8 @@ func decodePayload(templateID string, payload json.RawMessage) (any, error) {
 		target = &messages.GameFinishedDTO{}
 	case "game.cancelled_notice":
 		target = &messages.GameCancelledDTO{}
+	case "chat.status_queued", "chat.status_sent", "chat.status_failed":
+		return struct{}{}, nil
 	case "superadmin.draw_blocked", "superadmin.feasible", "superadmin.infeasible", "superadmin.search_limit":
 		return struct{}{}, nil
 	default:

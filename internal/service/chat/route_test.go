@@ -48,7 +48,7 @@ func TestSendToSantaRoutesToGiver(t *testing.T) {
 	b := pids[1]
 	// B writes to their own Santa (A).
 	tx, _ := d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, b, "Секретная записка", TargetSanta, "", nil); err != nil {
+	if _, err := svc.Send(ctx, tx, b, "Секретная записка", TargetSanta, "", 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	_ = tx.Commit()

@@ -171,6 +171,21 @@ func (c *Client) SendPhoto(ctx context.Context, chatID int64, fileID, caption st
 	return int64(msg.ID), nil
 }
 
+// EditMessage replaces the text of a previously sent bot message.
+func (c *Client) EditMessage(ctx context.Context, chatID, msgID int64, html string) error {
+	_, err := c.api.EditMessageText(ctx, &bot.EditMessageTextParams{
+		ChatID:             chatID,
+		MessageID:          int(msgID),
+		Text:               html,
+		ParseMode:          models.ParseModeHTML,
+		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: boolPtr(true)},
+	})
+	if err != nil {
+		return fmt.Errorf("telegram: edit message: %w", err)
+	}
+	return nil
+}
+
 // AnswerCallback answers a callback query.
 func (c *Client) AnswerCallback(ctx context.Context, callbackID, text string) error {
 	_, err := c.api.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{

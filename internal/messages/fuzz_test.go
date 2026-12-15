@@ -114,8 +114,6 @@ func injectStrings(fx any, s string) any {
 	case ChatIncomingDTO:
 		v.Text, v.SenderName = s, s
 		return v
-	case ChatQueuedDTO, ChatSentDTO, ChatDeliveryFailedDTO:
-		return v
 	case DeadlineChangedDTO:
 		return v
 	case RegistrationReminderDTO:

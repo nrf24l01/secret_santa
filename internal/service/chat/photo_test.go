@@ -47,7 +47,7 @@ func TestPhotoMessageRoundTrip(t *testing.T) {
 
 	// A sends a photo with a caption to their recipient B.
 	tx, _ := d.BeginTx(ctx, nil)
-	msgID, err := svc.Send(ctx, tx, pids[0], "Вот что я думаю", TargetRecipient, "AgACAgIAAx-photo-id", nil)
+	msgID, err := svc.Send(ctx, tx, pids[0], "Вот что я думаю", TargetRecipient, "AgACAgIAAx-photo-id", 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestPhotoOnlyMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx, _ := d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, pids[0], "", TargetRecipient, "AgAC-photo-only", nil); err != nil {
+	if _, err := svc.Send(ctx, tx, pids[0], "", TargetRecipient, "AgAC-photo-only", 0, nil); err != nil {
 		t.Fatalf("photo-only message must be accepted: %v", err)
 	}
 	_ = tx.Commit()

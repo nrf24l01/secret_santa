@@ -64,8 +64,7 @@ func (h *Hub) freeText(ctx context.Context, tx repository.DBTX, env Envelope, us
 	case sessionAwaitingChatRecipient, sessionAwaitingChatSanta:
 		return h.sendChat(ctx, tx, env, userID, sess.State == sessionAwaitingChatSanta)
 	case sessionAwaitingChatReply:
-		replyID := atoi64(sess.Payload)
-		return h.sendChatReply(ctx, tx, env, userID, replyID)
+		return h.sendChatReply(ctx, tx, env, userID)
 	case sessionAdminBroadcast:
 		return h.broadcastText(ctx, tx, env, userID)
 	case sessionAdminKick:

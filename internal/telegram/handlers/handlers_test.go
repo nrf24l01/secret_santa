@@ -60,6 +60,24 @@ func (m *mockSender) SendMessage(_ context.Context, chatID int64, html string, k
 	return 1, nil
 }
 
+func (m *mockSender) SendPhoto(_ context.Context, chatID int64, _ string, caption string, _ telegram.InlineKeyboard) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.last = caption
+	m.chat = chatID
+	m.calls++
+	return 1, nil
+}
+
+func (m *mockSender) EditMessage(_ context.Context, chatID, _ int64, html string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.last = html
+	m.chat = chatID
+	m.calls++
+	return nil
+}
+
 func (m *mockSender) AnswerCallback(_ context.Context, _ string, _ string) error { return nil }
 
 func (m *mockSender) text() string {
