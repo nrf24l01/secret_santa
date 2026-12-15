@@ -245,7 +245,7 @@ func (s *Service) notifyAdmins(ctx context.Context, tx repository.DBTX, gameID i
 		return err
 	}
 	kb := worker.KB(
-		[]telegram.Button{{Text: "Карточка участника", Data: "adm:participants"}, {Text: "Список участников", Data: "adm:participants"}},
+		[]telegram.Button{{Text: "Список участников", Data: "adm:participants"}},
 	)
 	for _, chatID := range s.admins {
 		if _, err := worker.Enqueue(ctx, tx, worker.Notification{

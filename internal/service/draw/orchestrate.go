@@ -398,8 +398,10 @@ func (s *Service) commit(ctx context.Context, q repository.DBTX, snap snapshot, 
 		payload, _ := json.Marshal(dto)
 		kb := worker.KB(
 			[]telegram.Button{{Text: "Пожелания получателя", Data: "wish:recipient"}},
-			[]telegram.Button{{Text: "Написать получателю", Data: "chat:to_recipient"}, {Text: "Написать Тайному Санте", Data: "chat:to_santa"}},
-			[]telegram.Button{{Text: "Мои пожелания", Data: "btn:my_wishes"}, {Text: "Главное меню", Data: "btn:main_menu"}},
+			[]telegram.Button{{Text: "Написать получателю", Data: "chat:to_recipient"}},
+			[]telegram.Button{{Text: "Написать Тайному Санте", Data: "chat:to_santa"}},
+			[]telegram.Button{{Text: "Мои пожелания", Data: "btn:my_wishes"}},
+			[]telegram.Button{{Text: "Главное меню", Data: "btn:main_menu"}},
 		)
 		if _, err := worker.Enqueue(ctx, tx, worker.Notification{
 			GameID: snap.game.id, TelegramChatID: giver.chatID, Type: "ASSIGNMENT",

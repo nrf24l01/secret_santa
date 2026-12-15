@@ -167,12 +167,13 @@ func isAdmin(h *Hub, id int64) bool {
 	return isSuperAdmin(h, id)
 }
 
+// replyKeyboard builds a column layout: one button per row.
 func replyKeyboard(b *messages.Bundle, keys ...string) telegram.InlineKeyboard {
-	var row []telegram.Button
+	var kb telegram.InlineKeyboard
 	for _, k := range keys {
-		row = append(row, telegram.Button{Text: b.Button(k), Data: "btn:" + k})
+		kb = append(kb, []telegram.Button{{Text: b.Button(k), Data: "btn:" + k}})
 	}
-	return telegram.InlineKeyboard{row}
+	return kb
 }
 
 func itoa(v int64) string { return fmt.Sprint(v) }
@@ -482,8 +483,8 @@ func userMenuDTO(h *Hub, g domain.Game, p participant) messages.UserMenuDTO {
 func activeKeyboard(b *messages.Bundle) telegram.InlineKeyboard {
 	return telegram.InlineKeyboard{
 		{telegram.Button{Text: b.Button("recipient_wishes"), Data: "wish:recipient"}},
-		{telegram.Button{Text: b.Button("chat_recipient"), Data: "chat:to_recipient"},
-			telegram.Button{Text: b.Button("chat_santa"), Data: "chat:to_santa"}},
+		{telegram.Button{Text: b.Button("chat_recipient"), Data: "chat:to_recipient"}},
+		{telegram.Button{Text: b.Button("chat_santa"), Data: "chat:to_santa"}},
 		{telegram.Button{Text: b.Button("chat_history"), Data: "chat:history"}},
 		{telegram.Button{Text: b.Button("my_wishes"), Data: "btn:my_wishes"},
 			telegram.Button{Text: b.Button("edit_wishes"), Data: "wish:edit"}},

@@ -34,13 +34,13 @@ func keys() *messages.Bundle { return bundlePtr }
 // bundlePtr is set by NewHub (kept as a package var for helper functions).
 var bundlePtr *messages.Bundle
 
-// replyKeyboardKeys builds a one-row keyboard from captions.
+// replyKeyboardKeys builds a column layout: one button per row.
 func replyKeyboardKeys(b *messages.Bundle, keys ...string) telegram.InlineKeyboard {
-	var row []telegram.Button
+	var kb telegram.InlineKeyboard
 	for _, k := range keys {
-		row = append(row, telegram.Button{Text: b.Button(k), Data: "btn:" + k})
+		kb = append(kb, []telegram.Button{{Text: b.Button(k), Data: "btn:" + k}})
 	}
-	return telegram.InlineKeyboard{row}
+	return kb
 }
 
 func activeKeyboardKeys(b *messages.Bundle) telegram.InlineKeyboard {
@@ -566,8 +566,10 @@ func (h *Hub) adminSettings(ctx context.Context, tx repository.DBTX, env Envelop
 	fmt.Fprintf(&b, "Часовой пояс: %s\n", escapeErr(g.Timezone))
 	b.WriteString("\nИзменить: ")
 	kb := telegram.InlineKeyboard{
-		{{Text: "Дедлайн регистрации", Data: "adm:set_reg_deadline"}, {Text: "Дедлайн вручения", Data: "adm:set_gift_deadline"}},
-		{{Text: "Часовой пояс", Data: "adm:set_timezone"}, {Text: h.bundle.Get().Button("back"), Data: "adm:dashboard"}},
+		{{Text: "Дедлайн регистрации", Data: "adm:set_reg_deadline"}},
+		{{Text: "Дедлайн вручения", Data: "adm:set_gift_deadline"}},
+		{{Text: "Часовой пояс", Data: "adm:set_timezone"}},
+		{{Text: h.bundle.Get().Button("back"), Data: "adm:dashboard"}},
 	}
 	return h.RenderText(ctx, env.ChatID, b.String(), kb)
 }
