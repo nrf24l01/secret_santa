@@ -4,7 +4,7 @@ package messages
 // render; Load rejects a bundle missing any of them.
 var requiredTemplateIDs = []string{
 	"user.no_game", "registration.invitation", "registration.registered", "registration.closed",
-	"user.menu", "game.waiting", "game.finished", "game.assignment", "game.rules_changed",
+	"user.menu", "game.waiting", "game.finished", "game.assignment",
 	"game.deadline_changed", "game.closed", "game.finished_notice", "game.cancelled_notice",
 	"wishlist.current", "wishlist.changed", "wishlist.added", "wishlist.removed", "wishlist.resync",
 	"chat.compose", "chat.incoming_from_santa", "chat.incoming_from_recipient",
@@ -130,10 +130,6 @@ func registryFixtures() map[string][]any {
 		"chat.queued":          {ChatQueuedDTO{}},
 		"chat.sent":            {ChatSentDTO{}},
 		"chat.delivery_failed": {ChatDeliveryFailedDTO{}},
-		"game.rules_changed": {
-			RulesChangedDTO{},
-			RulesChangedDTO{Title: "Тайный Санта", Timezone: "UTC"},
-		},
 		"game.deadline_changed": {
 			DeadlineChangedDTO{},
 			DeadlineChangedDTO{OldDeadline: 1000000, NewDeadline: 2000000, Timezone: "UTC"},

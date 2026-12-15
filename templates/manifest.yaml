@@ -18,7 +18,6 @@ buttons:
   main_menu: "Главное меню"
   gift_ready: "Подарок готов"
   gift_not_ready: "Подарок ещё не готов"
-  rules: "Правила игры"
   withdraw: "Отказаться от участия"
 commands:
   start: "Открыть меню"
@@ -61,7 +60,6 @@ templates:
   game.waiting: ru/game/waiting.tmpl
   game.finished: ru/game/finished.tmpl
   game.assignment: ru/game/assignment.tmpl
-  game.rules_changed: ru/game/rules_changed.tmpl
   game.deadline_changed: ru/game/deadline_changed.tmpl
   game.closed: ru/game/closed.tmpl
   game.finished_notice: ru/game/finished_notice.tmpl

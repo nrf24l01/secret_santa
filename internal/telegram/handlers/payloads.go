@@ -52,8 +52,6 @@ func decodePayload(templateID string, payload json.RawMessage) (any, error) {
 		target = &messages.BroadcastDTO{}
 	case "game.deadline_changed":
 		target = &messages.DeadlineChangedDTO{}
-	case "game.rules_changed":
-		target = &messages.RulesChangedDTO{}
 	case "reminders.registration":
 		target = &messages.RegistrationReminderDTO{}
 	case "reminders.gift_deadline":

@@ -36,7 +36,7 @@ func requiredButtonIDs() []string {
 		"chat_recipient", "chat_santa", "chat_reply", "chat_history",
 		"my_wishes", "edit_wishes", "recipient_wishes", "all_wishes", "delete_wishes",
 		"confirm", "cancel", "back", "main_menu",
-		"gift_ready", "gift_not_ready", "rules",
+		"gift_ready", "gift_not_ready",
 		"withdraw",
 	}
 }

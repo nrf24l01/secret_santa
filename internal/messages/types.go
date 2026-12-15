@@ -116,12 +116,6 @@ type ChatSentDTO struct{}
 // ChatDeliveryFailedDTO is the generic failure notice for the sender.
 type ChatDeliveryFailedDTO struct{}
 
-// RulesChangedDTO notifies about a game settings change.
-type RulesChangedDTO struct {
-	Title    string
-	Timezone string
-}
-
 // DeadlineChangedDTO shows old and new deadlines.
 type DeadlineChangedDTO struct {
 	OldDeadline int64
