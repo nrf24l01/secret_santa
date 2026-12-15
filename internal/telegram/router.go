@@ -30,6 +30,7 @@ type Envelope struct {
 	ChatID       int64
 	From         User
 	Text         string
+	Caption      string // photo caption when the message carries an image
 	PhotoFileID  string // largest photo variant when the message carries an image
 	CallbackID   string
 	CallbackData string
@@ -129,6 +130,7 @@ func envelope(u models.Update) Envelope {
 			From:        toUser(u.Message.From),
 			Text:        u.Message.Text,
 			PhotoFileID: largestPhotoID(u.Message.Photo),
+			Caption:     u.Message.Caption,
 		}
 	case u.CallbackQuery != nil:
 		chatID := int64(0)

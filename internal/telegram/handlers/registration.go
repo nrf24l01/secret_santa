@@ -251,7 +251,11 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 	if toSanta {
 		target = chat.TargetSanta
 	}
-	msgID, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, target, env.PhotoFileID, replyTo)
+	text := env.Text
+	if env.PhotoFileID != "" && env.Caption != "" {
+		text = env.Caption // photo captions arrive as Caption, not Text
+	}
+	msgID, err := h.chatSvc.Send(ctx, tx, p.id, text, target, env.PhotoFileID, replyTo)
 	if err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
@@ -272,7 +276,11 @@ func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelop
 		_ = session.ClearTxf(ctx, tx, userID)
 		return nil
 	}
-	if _, err := h.chatSvc.Send(ctx, tx, p.id, env.Text, chat.TargetSanta, env.PhotoFileID, &replyID); err != nil {
+	text := env.Text
+	if env.PhotoFileID != "" && env.Caption != "" {
+		text = env.Caption
+	}
+	if _, err := h.chatSvc.Send(ctx, tx, p.id, text, chat.TargetSanta, env.PhotoFileID, &replyID); err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
