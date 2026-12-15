@@ -338,19 +338,85 @@ func (h *Hub) HandleEnvelope(ctx context.Context, env Envelope) error {
 	return h.Flush(ctx)
 }
 
+// actionCategory derives a privacy-safe action label for logs: the command
+// word for commands, the callback action prefix (without IDs) for callback
+// presses, and the session state name for free text. Message text, raw
+// callback data, and rule/counterpart identifiers are never logged
+// (spec section 16.3).
+func actionCategory(env Envelope) string {
+	switch {
+	case env.Type == "message" && strings.HasPrefix(env.Text, "/"):
+		fields := strings.Fields(env.Text)
+		return strings.TrimSuffix(fields[0], "@me")
+	case env.Type == "callback":
+		parts := strings.SplitN(env.CallbackData, ":", 3)
+		if len(parts) >= 2 {
+			return parts[0] + ":" + parts[1]
+		}
+		return parts[0]
+	default:
+		return "text"
+	}
+}
+
+// logUserEvent records one user action with the actor ID and the action
+// category. level picks INFO for state-changing actions and DEBUG for
+// read-only views.
+func (h *Hub) logUserEvent(level slog.Level, env Envelope, action string, fields ...slog.Attr) {
+	args := make([]any, 0, 8+len(fields))
+	args = append(args,
+		slog.String("event", "user.action"),
+		slog.String("component", "telegram"),
+		slog.String("action", action),
+		slog.Int64("actor", env.From.ID),
+		slog.String("update_type", env.Type))
+	for _, f := range fields {
+		args = append(args, f)
+	}
+	h.log.Log(context.Background(), level, "user.action", args...)
+}
+
+// mutatingActions lists action categories that change state; they are
+// logged at INFO so they are visible at the default level. Everything else
+// (menus, views, help) is logged at DEBUG.
+var mutatingActions = map[string]bool{
+	"reg:join": true, "reg:decline": true, "btn:join": true, "btn:decline": true,
+	"btn:skip": true, "btn:withdraw": true, "wish:edit": true, "wish:delete": true,
+	"chat:to_recipient": true, "chat:to_santa": true, "chat:reply": true,
+	"adm:create_game": true, "adm:open_registration": true, "adm:close_registration": true,
+	"adm:draw_confirm": true, "adm:broadcast_confirm": true, "adm:kick": true,
+	"adm:cancel_game": true, "adm:finish_game": true, "adm:retry_notifications": true,
+	"adm:reload_templates": true,
+	"sadm:toggle":          true, "sadm:save": true, "sadm:save_empty": true, "sadm:clear": true,
+	"/join": true, "/leave": true, "/wish": true, "/ask": true, "/santa": true,
+	"/cancel": true, "/admin": true, "/create_game": true, "/settings": true,
+	"/open_registration": true, "/close_registration": true, "/extend_registration": true,
+	"/users": true, "/kick": true, "/stats": true, "/start_game": true,
+	"/broadcast": true, "/retry_notifications": true, "/reload_templates": true,
+	"/finish_game": true, "/cancel_game": true,
+	"/superadmin": true, "/assignment_rules": true, "/check_assignment_rules": true,
+}
+
 func (h *Hub) dispatch(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	if env.Type == "" {
 		return nil
 	}
+	category := actionCategory(env)
+	// Free text is logged inside freeText with the session state.
+	if env.Type == "message" && !strings.HasPrefix(env.Text, "/") {
+		return h.freeText(ctx, tx, env, userID)
+	}
+	// Every user action is logged; the category carries no private content.
+	level := slog.LevelDebug
+	if mutatingActions[category] {
+		level = slog.LevelInfo
+	}
+	h.logUserEvent(level, env, category)
 	// Commands first (spec section 14).
 	if env.Type == "message" && strings.HasPrefix(env.Text, "/") {
 		return h.command(ctx, tx, env, userID)
 	}
-	if env.Type == "callback" {
-		return h.callback(ctx, tx, env, userID)
-	}
-	// Free text goes to an active input session, if any.
-	return h.freeText(ctx, tx, env, userID)
+	return h.callback(ctx, tx, env, userID)
 }
 
 func ensureUser(ctx context.Context, tx repository.DBTX, u User) (int64, error) {

@@ -7,6 +7,7 @@ import (
 
 	draw2 "santa/internal/service/draw"
 
+	"log/slog"
 	"santa/internal/domain"
 	"santa/internal/messages"
 	"santa/internal/repository"
@@ -51,8 +52,12 @@ func activeKeyboardKeys(b *messages.Bundle) telegram.InlineKeyboard {
 func (h *Hub) freeText(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	sess, err := h.sessions.GetTx(ctx, tx, userID)
 	if err != nil {
-		return nil // no session: ignore free text
+		// No session: the text is ignored; log the drop for diagnostics
+		// without the content.
+		h.logUserEvent(slog.LevelDebug, env, "text:ignored")
+		return nil
 	}
+	h.logUserEvent(slog.LevelInfo, env, "text:"+string(sess.State))
 	switch sess.State {
 	case sessionAwaitingWishlist:
 		return h.saveWishlist(ctx, tx, env, userID)
