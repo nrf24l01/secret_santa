@@ -171,7 +171,7 @@ func (h *Hub) showOwnWishes(ctx context.Context, tx repository.DBTX, env Envelop
 	}
 	cur, has, _, _ := h.wishSvc.Latest(ctx, tx, p.id)
 	dto := messages.WishlistCurrentDTO{Content: cur, HasContent: has}
-	return h.Render(ctx, env.ChatID, "wishlist.current", dto, replyKeyboard(h.bundle.Get(), "edit_wishes", "delete_wishes", "back"))
+	return h.Render(ctx, env.ChatID, "wishlist.current", dto, replyKeyboard(h.bundle.Get(), "edit_wishes", "delete_wishes"))
 }
 
 // deleteWishlist removes the wishlist (creates an empty revision).
@@ -209,7 +209,7 @@ func (h *Hub) showRecipient(ctx context.Context, tx repository.DBTX, env Envelop
 		GiftDeadline:      g.GiftDeadline,
 		Timezone:          g.Timezone,
 	}
-	return h.Render(ctx, env.ChatID, "game.assignment", dto, replyKeyboard(h.bundle.Get(), "chat_recipient", "back"))
+	return h.Render(ctx, env.ChatID, "game.assignment", dto, replyKeyboard(h.bundle.Get(), "chat_recipient"))
 }
 
 // startChatCompose opens an anonymous chat input session.
@@ -257,7 +257,7 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 	}
 	_ = msgID
 	_ = session.ClearTxf(ctx, tx, userID)
-	return h.Render(ctx, env.ChatID, "chat.queued", messages.ChatQueuedDTO{}, replyKeyboard(h.bundle.Get(), "back"))
+	return h.Render(ctx, env.ChatID, "chat.queued", messages.ChatQueuedDTO{}, nil)
 }
 
 // sendChatReply consumes reply free text bound to a message reference.
@@ -276,7 +276,7 @@ func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelop
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
-	return h.Render(ctx, env.ChatID, "chat.queued", messages.ChatQueuedDTO{}, replyKeyboard(h.bundle.Get(), "back"))
+	return h.Render(ctx, env.ChatID, "chat.queued", messages.ChatQueuedDTO{}, nil)
 }
 
 // showHistory renders recent conversation history for both channels.
@@ -293,7 +293,7 @@ func (h *Hub) showHistory(ctx context.Context, tx repository.DBTX, env Envelope,
 	toRecipient, _ := h.chatSvc.History(ctx, tx, p.id, chat.SideToRecipient)
 	all := append(fromSanta, toRecipient...)
 	dto := messages.ChatHistoryDTO{Messages: historyDTO(all)}
-	return h.Render(ctx, env.ChatID, "chat.history", dto, replyKeyboard(h.bundle.Get(), "back"))
+	return h.Render(ctx, env.ChatID, "chat.history", dto, nil)
 }
 
 func historyDTO(items []chat.HistoryItem) []messages.ChatHistoryItem {
@@ -369,7 +369,7 @@ func (h *Hub) showTerminal(ctx context.Context, tx repository.DBTX, env Envelope
 			dto.RecipientName = name
 		}
 	}
-	return h.Render(ctx, env.ChatID, "game.finished", dto, replyKeyboard(h.bundle.Get(), "main_menu"))
+	return h.Render(ctx, env.ChatID, "game.finished", dto, nil)
 }
 
 // enqueueAnnouncement queues a broadcast for registered participants.
