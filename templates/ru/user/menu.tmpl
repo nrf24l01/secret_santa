@@ -2,6 +2,5 @@
 
 {{ if .HasRecipient }}Ты даришь подарок: {{ escape .RecipientName }}{{ if .RecipientUsername }} (@{{ escape .RecipientUsername }}){{ end }}.
 Вручение до {{ date .GiftDeadline .Timezone }}.
-{{ if .Budget }}Бюджет: {{ escape .Budget }}.{{ end }}
 {{ if .GiftReady }}Подарок готов.{{ else }}Подарок пока не готов.{{ end }}
 {{ end }}

@@ -50,7 +50,6 @@ type AssignmentDTO struct {
 	Wishlist          string
 	HasWishlist       bool
 	GiftDeadline      int64
-	Budget            string
 	Timezone          string
 }
 
@@ -120,8 +119,6 @@ type ChatDeliveryFailedDTO struct{}
 // RulesChangedDTO notifies about a game settings change.
 type RulesChangedDTO struct {
 	Title    string
-	Budget   string
-	Rules    string
 	Timezone string
 }
 

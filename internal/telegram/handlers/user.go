@@ -435,7 +435,7 @@ func (h *Hub) showMenu(ctx context.Context, tx repository.DBTX, env Envelope, us
 	case domain.StatusRegistration:
 		p, found := h.participant(ctx, tx, userID, g.ID)
 		if found && p.status == domain.PartRegistered {
-			return h.Render(ctx, env.ChatID, "user.menu", userMenuDTO(h, g, p), replyKeyboard(b, "my_wishes", "edit_wishes", "rules", "withdraw"))
+			return h.Render(ctx, env.ChatID, "user.menu", userMenuDTO(h, g, p), replyKeyboard(b, "my_wishes", "edit_wishes", "withdraw"))
 		}
 		if found && p.status == domain.PartExcluded {
 			return h.Render(ctx, env.ChatID, "registration.closed", nil, nil)
@@ -445,13 +445,13 @@ func (h *Hub) showMenu(ctx context.Context, tx repository.DBTX, env Envelope, us
 		}
 		inv := messages.InvitationDTO{
 			Title: g.Title, RegistrationDeadline: g.RegistrationDeadline,
-			GiftDeadline: g.GiftDeadline, Budget: g.Budget, Timezone: g.Timezone,
+			GiftDeadline: g.GiftDeadline, Timezone: g.Timezone,
 		}
 		return h.Render(ctx, env.ChatID, "registration.invitation", inv, replyKeyboard(b, "join", "decline"))
 	case domain.StatusWaiting:
 		p, found := h.participant(ctx, tx, userID, g.ID)
 		if found && p.status == domain.PartRegistered {
-			return h.Render(ctx, env.ChatID, "game.waiting", messages.WaitingDTO{Title: g.Title}, replyKeyboard(b, "my_wishes", "edit_wishes", "rules"))
+			return h.Render(ctx, env.ChatID, "game.waiting", messages.WaitingDTO{Title: g.Title}, replyKeyboard(b, "my_wishes", "edit_wishes"))
 		}
 		return h.Render(ctx, env.ChatID, "game.closed", messages.GameClosedDTO{Title: g.Title}, nil)
 	case domain.StatusActive:
@@ -468,7 +468,7 @@ func (h *Hub) showMenu(ctx context.Context, tx repository.DBTX, env Envelope, us
 
 func userMenuDTO(h *Hub, g domain.Game, p participant) messages.UserMenuDTO {
 	dto := messages.UserMenuDTO{
-		Title: g.Title, GiftDeadline: g.GiftDeadline, Budget: g.Budget,
+		Title: g.Title, GiftDeadline: g.GiftDeadline,
 		Timezone: g.Timezone, GiftReady: p.giftReady,
 	}
 	if p.recipientID != 0 {
@@ -488,6 +488,5 @@ func activeKeyboard(b *messages.Bundle) telegram.InlineKeyboard {
 		{telegram.Button{Text: b.Button("my_wishes"), Data: "btn:my_wishes"},
 			telegram.Button{Text: b.Button("edit_wishes"), Data: "wish:edit"}},
 		{telegram.Button{Text: b.Button("gift_ready"), Data: "gift:ready"}},
-		{telegram.Button{Text: b.Button("rules"), Data: "btn:rules"}},
 	}
 }

@@ -88,22 +88,6 @@ func (s *Service) SetTitle(ctx context.Context, q repository.DBTX, gameID int64,
 	})
 }
 
-// SetBudget updates the gift budget (free text).
-func (s *Service) SetBudget(ctx context.Context, q repository.DBTX, gameID int64, budget string) error {
-	return s.updateGame(ctx, q, gameID, func(g domain.Game) error {
-		_, err := q.ExecContext(ctx, `UPDATE games SET budget=?, settings_version=settings_version+1, updated_at=? WHERE id=?`, budget, s.nowMillis(), gameID)
-		return err
-	})
-}
-
-// SetRules updates the additional rules (free text).
-func (s *Service) SetRules(ctx context.Context, q repository.DBTX, gameID int64, rules string) error {
-	return s.updateGame(ctx, q, gameID, func(g domain.Game) error {
-		_, err := q.ExecContext(ctx, `UPDATE games SET rules=?, settings_version=settings_version+1, updated_at=? WHERE id=?`, rules, s.nowMillis(), gameID)
-		return err
-	})
-}
-
 // SetTimezone updates the display timezone.
 func (s *Service) SetTimezone(ctx context.Context, q repository.DBTX, gameID int64, tz string) error {
 	return s.updateGame(ctx, q, gameID, func(g domain.Game) error {

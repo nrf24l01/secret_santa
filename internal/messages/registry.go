@@ -28,7 +28,6 @@ func registryFixtures() map[string][]any {
 				Title:                "Тайный Санта",
 				RegistrationDeadline: 1000000,
 				GiftDeadline:         2000000,
-				Budget:               "1500 ₽",
 				Timezone:             "UTC",
 			},
 		},
@@ -45,7 +44,6 @@ func registryFixtures() map[string][]any {
 				RecipientName:     "Александр",
 				RecipientUsername: "alex",
 				GiftDeadline:      1000000,
-				Budget:            "1500 ₽",
 				Timezone:          "UTC",
 				HasRecipient:      true,
 				GiftReady:         true,
@@ -66,7 +64,6 @@ func registryFixtures() map[string][]any {
 				Wishlist:          "Книга",
 				HasWishlist:       true,
 				GiftDeadline:      1000000,
-				Budget:            "1500 ₽",
 				Timezone:          "UTC",
 			},
 		},
@@ -135,7 +132,7 @@ func registryFixtures() map[string][]any {
 		"chat.delivery_failed": {ChatDeliveryFailedDTO{}},
 		"game.rules_changed": {
 			RulesChangedDTO{},
-			RulesChangedDTO{Title: "Тайный Санта", Budget: "1500 ₽", Rules: "Правила", Timezone: "UTC"},
+			RulesChangedDTO{Title: "Тайный Санта", Timezone: "UTC"},
 		},
 		"game.deadline_changed": {
 			DeadlineChangedDTO{},

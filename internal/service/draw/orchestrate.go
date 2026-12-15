@@ -393,7 +393,6 @@ func (s *Service) commit(ctx context.Context, q repository.DBTX, snap snapshot, 
 			"Wishlist":          w.content,
 			"HasWishlist":       w.has,
 			"GiftDeadline":      g.giftDeadline,
-			"Budget":            g.budget,
 			"Timezone":          g.timezone,
 		}
 		payload, _ := json.Marshal(dto)

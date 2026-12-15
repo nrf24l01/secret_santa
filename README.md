@@ -14,9 +14,9 @@ directional allowlists.
 
 - One global game at a time (`DRAFT → REGISTRATION → WAITING → ACTIVE → FINISHED`, `CANCELLED` from any non-terminal state).
 - Registration and gift deadlines configured in the bot (absolute `DD.MM.YYYY HH:MM` or relative `30m`, `12h`, `3d`, `7d`).
+- Optional versioned wishlists editable until the game ends; the giver receives full wishes initially and readable diffs afterwards.
 - `/start_game` draw: single directed cycle, no self-assignments, no reciprocal pairs, minimum 3 participants.
 - Directional assignment allowlists (super-admin only): who a participant may give to and who may give to them. The draw obeys every restriction or refuses — no silent relaxation.
-- Optional versioned wishlists editable until the game ends; the giver receives full wishes initially and readable diffs afterwards.
 - Two independent anonymous channels per participant (own Santa, own recipient) with replies, history, rate limiting (10 messages / 60 s).
 - Gift readiness marking, deadline reminders, automatic finish/cancel at the gift deadline.
 - Durable persistence: sessions, scheduler, and delivery queue (transactional outbox) survive restarts; failed deliveries are retried with backoff and visible to admins.
@@ -119,11 +119,25 @@ targeting `main`, and manually via `workflow_dispatch`:
 
 To deploy a specific commit, reference its SHA tag in `compose.yaml`:
 
+## Deploying the prebuilt image
+
+`compose.yaml` pulls the CI-published image — no local build required:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+To pin a specific commit (rollback), use its immutable SHA tag:
+
 ```yaml
 services:
   santa:
     image: ghcr.io/nrf24l01/secret_santa:<short-sha>
 ```
+
+To build locally instead, comment `image:` and uncomment `build: .` in
+`compose.yaml`.
 
 
 ## Limitations

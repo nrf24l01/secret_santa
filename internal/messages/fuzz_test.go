@@ -77,12 +77,12 @@ func injectStrings(fx any, s string) any {
 	case NoGameDTO:
 		return v
 	case InvitationDTO:
-		v.Title, v.Budget = s, s
+		v.Title = s
 		return v
 	case RegisteredDTO:
 		return v
 	case UserMenuDTO:
-		v.Title, v.RecipientName, v.RecipientUsername, v.Budget = s, s, s, s
+		v.Title, v.RecipientName, v.RecipientUsername = s, s, s
 		return v
 	case WaitingDTO:
 		v.Title = s
@@ -91,7 +91,7 @@ func injectStrings(fx any, s string) any {
 		v.Title, v.RecipientName = s, s
 		return v
 	case AssignmentDTO:
-		v.RecipientName, v.RecipientUsername, v.Wishlist, v.Budget = s, s, s, s
+		v.RecipientName, v.RecipientUsername, v.Wishlist = s, s, s
 		return v
 	case WishlistCurrentDTO:
 		v.Content = s
@@ -120,7 +120,7 @@ func injectStrings(fx any, s string) any {
 	case ChatQueuedDTO, ChatSentDTO, ChatDeliveryFailedDTO:
 		return v
 	case RulesChangedDTO:
-		v.Title, v.Budget, v.Rules = s, s, s
+		v.Title = s
 		return v
 	case DeadlineChangedDTO:
 		return v

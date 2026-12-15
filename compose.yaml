@@ -1,6 +1,10 @@
 services:
   santa:
-    build: .
+    # Prebuilt image published by CI (pull; no local build needed).
+    # For rollback pin the commit tag, e.g. ghcr.io/nrf24l01/secret_santa:4947773
+    image: ghcr.io/nrf24l01/secret_santa:latest
+    # To build locally instead, comment `image:` and uncomment:
+    # build: .
     restart: unless-stopped
     read_only: true
     volumes:

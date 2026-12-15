@@ -67,10 +67,6 @@ func (h *Hub) freeText(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return h.kickText(ctx, tx, env, userID)
 	case session.StateAdminAwaitingGameTitle:
 		return h.setTitle(ctx, tx, env, userID)
-	case session.StateAdminAwaitingBudget:
-		return h.setBudget(ctx, tx, env, userID)
-	case session.StateAdminAwaitingRules:
-		return h.setRules(ctx, tx, env, userID)
 	case session.StateAdminAwaitingTimezone:
 		return h.setTimezone(ctx, tx, env, userID)
 	case session.StateAdminAwaitingRegDeadline:
@@ -98,8 +94,6 @@ func (h *Hub) callback(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return h.startWishEdit(ctx, tx, env, userID)
 	case data == "btn:delete_wishes" || data == "wish:delete":
 		return h.deleteWishlist(ctx, tx, env, userID)
-	case data == "btn:rules":
-		return h.showRules(ctx, tx, env, userID)
 	case data == "btn:withdraw":
 		return h.withdraw(ctx, tx, env, userID)
 	case data == "btn:main_menu" || data == "btn:back" || data == "btn:cancel":
@@ -135,16 +129,6 @@ func (h *Hub) callback(ctx context.Context, tx repository.DBTX, env Envelope, us
 	return nil
 }
 
-// showRules renders game rules for participants.
-func (h *Hub) showRules(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		return nil
-	}
-	dto := messages.RulesChangedDTO{Title: g.Title, Budget: g.Budget, Rules: g.Rules}
-	return h.Render(ctx, env.ChatID, "game.rules_changed", dto, replyKeyboard(h.bundle.Get(), "back"))
-}
-
 // setTitle consumes the game title input.
 func (h *Hub) setTitle(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	g, err := h.currentGame(ctx, tx)
@@ -152,30 +136,6 @@ func (h *Hub) setTitle(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return nil
 	}
 	if err := h.gameSvc.SetTitle(ctx, tx, g.ID, env.Text); err != nil {
-		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
-	}
-	_ = session.ClearTxf(ctx, tx, userID)
-	return h.adminDashboard(ctx, tx, env)
-}
-
-func (h *Hub) setBudget(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		return nil
-	}
-	if err := h.gameSvc.SetBudget(ctx, tx, g.ID, env.Text); err != nil {
-		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
-	}
-	_ = session.ClearTxf(ctx, tx, userID)
-	return h.adminDashboard(ctx, tx, env)
-}
-
-func (h *Hub) setRules(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		return nil
-	}
-	if err := h.gameSvc.SetRules(ctx, tx, g.ID, env.Text); err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
@@ -290,9 +250,6 @@ func (h *Hub) adminDashboard(ctx context.Context, tx repository.DBTX, env Envelo
 	if g.GiftDeadline != 0 {
 		fmt.Fprintf(&b, "Вручение до %s.\n", h.formatDate(g.GiftDeadline, g.Timezone))
 	}
-	if g.Budget != "" {
-		fmt.Fprintf(&b, "Бюджет: %s.\n", escapeErr(g.Budget))
-	}
 	fmt.Fprintf(&b, "Участников: %d", stats.Participants)
 	if g.Status == domain.StatusActive {
 		fmt.Fprintf(&b, ", подарок готов: %d", stats.Ready)
@@ -357,11 +314,6 @@ func adminDashboardKeyboard(b *messages.Bundle, status domain.GameStatus) telegr
 			btn("Отменить игру", "adm:cancel_game"))
 	}
 	return rows
-}
-
-// showRules renders the game rules (admin view is participant view).
-func (h *Hub) showRulesAdmin(ctx context.Context, tx repository.DBTX, env Envelope) error {
-	return h.showRules(ctx, tx, env, 0)
 }
 
 // adminParticipants renders the paginated participant list.
@@ -564,16 +516,6 @@ func (h *Hub) adminCallback(ctx context.Context, tx repository.DBTX, env Envelop
 			return err
 		}
 		return h.RenderText(ctx, env.ChatID, "Отправь дедлайн вручения подарков: DD.MM.YYYY HH:MM или длительность (30m, 12h, 3d).", nil)
-	case "adm:set_budget":
-		if err := h.sessions.SetTxf(ctx, tx, userID, session.StateAdminAwaitingBudget, "", 0); err != nil {
-			return err
-		}
-		return h.RenderText(ctx, env.ChatID, "Отправь бюджет одним сообщением.", nil)
-	case "adm:set_rules":
-		if err := h.sessions.SetTxf(ctx, tx, userID, session.StateAdminAwaitingRules, "", 0); err != nil {
-			return err
-		}
-		return h.RenderText(ctx, env.ChatID, "Отправь правила игры одним сообщением.", nil)
 	case "adm:set_timezone":
 		if err := h.sessions.SetTxf(ctx, tx, userID, session.StateAdminAwaitingTimezone, "", 0); err != nil {
 			return err
@@ -622,16 +564,9 @@ func (h *Hub) adminSettings(ctx context.Context, tx repository.DBTX, env Envelop
 		fmt.Fprintf(&b, "Вручение до %s.\n", h.formatDate(g.GiftDeadline, g.Timezone))
 	}
 	fmt.Fprintf(&b, "Часовой пояс: %s\n", escapeErr(g.Timezone))
-	if g.Budget != "" {
-		fmt.Fprintf(&b, "Бюджет: %s\n", escapeErr(g.Budget))
-	}
-	if g.Rules != "" {
-		fmt.Fprintf(&b, "Правила: %s\n", escapeErr(g.Rules))
-	}
 	b.WriteString("\nИзменить: ")
 	kb := telegram.InlineKeyboard{
 		{{Text: "Дедлайн регистрации", Data: "adm:set_reg_deadline"}, {Text: "Дедлайн вручения", Data: "adm:set_gift_deadline"}},
-		{{Text: "Бюджет", Data: "adm:set_budget"}, {Text: "Правила", Data: "adm:set_rules"}},
 		{{Text: "Часовой пояс", Data: "adm:set_timezone"}, {Text: h.bundle.Get().Button("back"), Data: "adm:dashboard"}},
 	}
 	return h.RenderText(ctx, env.ChatID, b.String(), kb)

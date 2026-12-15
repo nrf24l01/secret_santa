@@ -207,7 +207,6 @@ func (h *Hub) showRecipient(ctx context.Context, tx repository.DBTX, env Envelop
 		Wishlist:          cur,
 		HasWishlist:       has,
 		GiftDeadline:      g.GiftDeadline,
-		Budget:            g.Budget,
 		Timezone:          g.Timezone,
 	}
 	return h.Render(ctx, env.ChatID, "game.assignment", dto, replyKeyboard(h.bundle.Get(), "chat_recipient", "back"))
