@@ -134,16 +134,19 @@ func buildCommandScopes(hub *handlers.Hub, admins, superAdmins []int64) []telegr
 	sets := handlers.CommandSetsToTelegram(hub.CommandSets())
 	user, admin, super := sets[0], sets[1], sets[2]
 	out := []telegram.CommandScopeSet{user}
-	seen := map[int64]bool{}
+	// A chat scope replaces the default menu, so admin scopes must include
+	// the user commands too; super-admin scopes include all three.
+	adminAll := append(append([]telegram.BotCommand{}, user.Commands...), admin.Commands...)
+	superAll := append(append([]telegram.BotCommand{}, adminAll...), super.Commands...)
 	for _, id := range admins {
-		if !seen[id] {
-			seen[id] = true
-			out = append(out, telegram.CommandScopeSet{Scope: fmt.Sprintf("chat:%d", id), Commands: admin.Commands})
-		}
+		out = append(out, telegram.CommandScopeSet{Scope: fmt.Sprintf("chat:%d", id), Commands: adminAll})
 	}
+	superSeen := map[int64]bool{}
 	for _, id := range superAdmins {
-		out = append(out, telegram.CommandScopeSet{Scope: fmt.Sprintf("chat:%d", id), Commands: super.Commands})
+		superSeen[id] = true
+		out = append(out, telegram.CommandScopeSet{Scope: fmt.Sprintf("chat:%d", id), Commands: superAll})
 	}
+	_ = super
 	return out
 }
 

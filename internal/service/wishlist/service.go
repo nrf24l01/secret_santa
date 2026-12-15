@@ -93,8 +93,9 @@ func (s *Service) Save(ctx context.Context, tx repository.DBTX, participantID in
 		return 0, false, fmt.Errorf("wishlist: editing is not allowed in state %s", o.status)
 	}
 	// Deadline enforced directly against the clock, not the scheduler
-	// (spec section 5): late edits must fail even before the transition.
-	if o.status == domain.StatusActive && o.giftDeadline != 0 && s.clk.Now().UnixMilli() >= o.giftDeadline {
+	// (spec sections 5 and 8.1): edits are allowed only before the gift
+	// deadline, in every open state.
+	if o.giftDeadline != 0 && s.clk.Now().UnixMilli() >= o.giftDeadline {
 		return 0, false, fmt.Errorf("wishlist: the gift deadline has passed")
 	}
 	if len([]rune(text)) > MaxLength {

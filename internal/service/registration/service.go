@@ -100,18 +100,18 @@ func (s *Service) Join(ctx context.Context, tx repository.DBTX, u User, userID, 
 		case domain.PartExcluded:
 			return Result{}, fmt.Errorf("registration: participation was revoked by an administrator")
 		case domain.PartWithdrawn:
-			res, err := tx.ExecContext(ctx, `
+			var newVer int64
+			if err := tx.QueryRowContext(ctx, `
 				UPDATE participants SET status=?, registered_at=?, updated_at=?,
-				membership_version=membership_version+1 WHERE id=?`,
-				domain.PartRegistered, now, now, existing.id)
-			if err != nil {
+				membership_version=membership_version+1 WHERE id=?
+				RETURNING membership_version`,
+				domain.PartRegistered, now, now, existing.id).Scan(&newVer); err != nil {
 				return Result{}, err
 			}
-			ver, _ := res.RowsAffected()
 			count, _ := s.registeredCount(ctx, tx, gameID)
 			if err := s.notifyAdmins(ctx, tx, gameID, "admin.participant_rejoined", AdminParticipantDTO{
 				Name: u.DisplayName, Username: u.Username, Count: count,
-			}, fmt.Sprintf("rejoin_%d_%d_%d", gameID, existing.id, ver)); err != nil {
+			}, fmt.Sprintf("rejoin_%d_%d_%d", gameID, existing.id, newVer)); err != nil {
 				return Result{}, err
 			}
 			s.log.Info("registration.rejoined", logx.Event("registration.rejoined"), logx.Component("registration"), slog.Int("roster_size", count))
@@ -170,17 +170,17 @@ func (s *Service) Withdraw(ctx context.Context, tx repository.DBTX, userID, game
 		return Result{}, fmt.Errorf("registration: not registered")
 	}
 	now := s.clk.Now().UnixMilli()
-	resW, err := tx.ExecContext(ctx, `
-		UPDATE participants SET status=?, updated_at=?, membership_version=membership_version+1 WHERE id=?`,
-		domain.PartWithdrawn, now, p.id)
-	if err != nil {
+	var newVerW int64
+	if err := tx.QueryRowContext(ctx, `
+		UPDATE participants SET status=?, updated_at=?, membership_version=membership_version+1 WHERE id=?
+		RETURNING membership_version`,
+		domain.PartWithdrawn, now, p.id).Scan(&newVerW); err != nil {
 		return Result{}, err
 	}
-	verW, _ := resW.RowsAffected()
 	count, _ := s.registeredCount(ctx, tx, gameID)
 	if err := s.notifyAdmins(ctx, tx, gameID, "admin.participant_left", AdminParticipantDTO{
 		Name: displayName(ctx, tx, userID), Count: count,
-	}, fmt.Sprintf("withdraw_%d_%d_%d", gameID, p.id, verW)); err != nil {
+	}, fmt.Sprintf("withdraw_%d_%d_%d", gameID, p.id, newVerW)); err != nil {
 		return Result{}, err
 	}
 	s.log.Info("registration.withdrawn", logx.Event("registration.withdrawn"), logx.Component("registration"), slog.Int("roster_size", count))

@@ -221,6 +221,7 @@ func (h *Hub) answerCallback(ctx context.Context, env Envelope) {
 // HandleEnvelopeTx processes an envelope within a caller-owned transaction
 // (used by the router, which owns the dedup transaction).
 func (h *Hub) HandleEnvelopeTx(ctx context.Context, tx repository.DBTX, env Envelope) error {
+	h.pending = nil // stale buffer from a previous failed handling is dropped
 	h.answerCallback(ctx, env)
 	userID, err := ensureUser(ctx, tx, env.From)
 	if err != nil {
@@ -316,6 +317,7 @@ func (h *Hub) CommandSets() []commandSet {
 
 // dispatch now takes the resolved user ID.
 func (h *Hub) HandleEnvelope(ctx context.Context, env Envelope) error {
+	h.pending = nil // stale buffer from a previous failed handling is dropped
 	h.answerCallback(ctx, env)
 	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {

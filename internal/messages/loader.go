@@ -98,6 +98,11 @@ func checkRelPath(rel string) error {
 }
 
 func (b *Bundle) validateFixtures() error {
+	for _, id := range requiredTemplateIDs {
+		if _, ok := b.templates[id]; !ok {
+			return fmt.Errorf("templates: required template %q is missing", id)
+		}
+	}
 	for id, fixtures := range b.fixtures {
 		for i, fx := range fixtures {
 			if _, err := b.render(id, fx); err != nil {

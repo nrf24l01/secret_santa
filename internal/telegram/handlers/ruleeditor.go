@@ -46,28 +46,29 @@ func (h *Hub) directionEditor(ctx context.Context, tx repository.DBTX, env Envel
 	r := h.rulesSvc.RulesFor(ctx, tx, ownerID)
 	members := map[int64]bool{}
 	draftVersion := r.Version
+	hasDraft := false
 	if sess, serr := h.sessions.GetTx(ctx, tx, userID); serr == nil {
 		if o, d, v, m, ok := parseRuleDraft(sess.Payload); ok && o == ownerID && d == dir {
 			draftVersion = v
+			hasDraft = true
 			for _, mID := range m {
 				members[mID] = true
 			}
-		} else {
-			src := r.OutgoingMembers
-			if dir == domain.DirectionIncoming {
-				src = r.IncomingMembers
-			}
-			for _, mID := range src {
-				members[mID] = true
-			}
 		}
-	} else {
+	}
+	if !hasDraft {
+		// Capture the version at editor open so a concurrent edit by another
+		// editor invalidates this session's save (stale-save detection).
 		src := r.OutgoingMembers
 		if dir == domain.DirectionIncoming {
 			src = r.IncomingMembers
 		}
 		for _, mID := range src {
 			members[mID] = true
+		}
+		if err := h.sessions.SetTxf(ctx, tx, userID, session.StateSuperadminEditRule,
+			ruleDraftPayload(ownerID, dir, r.Version, src), 0); err != nil {
+			return err
 		}
 	}
 	var label string
