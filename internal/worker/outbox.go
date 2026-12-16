@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"strings"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -314,11 +315,18 @@ func (o *Outbox) handleSendError(ctx context.Context, c claimRecord, err error) 
 	case errors.Is(err, bot.ErrorForbidden), errors.Is(err, bot.ErrorBadRequest):
 		_ = o.markFailed(ctx, id, logx.SafeErr(err))
 		o.log.Warn("outbox.failed", logx.Event("outbox.failed"), logx.Component("outbox"), slog.String("error_kind", logx.SafeErr(err)))
+		if strings.HasPrefix(c.templateID, "chat.") {
+			// Actor-free per spec section 16.3: no sender/receiver identity.
+			o.log.Warn("chat.delivery_failed", logx.Event("chat.delivery_failed"), logx.Component("chat"), slog.String("error_kind", logx.SafeErr(err)))
+		}
 		o.editChatStatus(ctx, c, "chat.status_failed")
 	default:
 		if attempts+1 >= o.maxAttempts {
 			_ = o.markFailed(ctx, id, logx.SafeErr(err))
 			o.log.Error("outbox.failed", logx.Event("outbox.failed"), logx.Component("outbox"), slog.String("error_kind", logx.SafeErr(err)))
+			if strings.HasPrefix(c.templateID, "chat.") {
+				o.log.Warn("chat.delivery_failed", logx.Event("chat.delivery_failed"), logx.Component("chat"), slog.String("error_kind", logx.SafeErr(err)))
+			}
 			o.editChatStatus(ctx, c, "chat.status_failed")
 			return
 		}

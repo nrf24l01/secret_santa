@@ -115,6 +115,7 @@ func main() {
 	go scheduler.Run(ctx)
 	go outbox.Run(ctx)
 	go poller.Run(ctx)
+	go operationalSummary(ctx, logger, d, 60*time.Second)
 
 	logger.Info("app.ready", slog.String("event", "app.ready"), slog.String("component", "app"), slog.Int64("startup_ms", time.Since(start).Milliseconds()))
 
@@ -148,6 +149,40 @@ func buildCommandScopes(hub *handlers.Hub, admins, superAdmins []int64) []telegr
 	}
 	_ = super
 	return out
+}
+
+// operationalSummary emits app.operational_summary every interval
+// (spec section 16.2): game state, roster, queue depth, failures.
+func operationalSummary(ctx context.Context, logger *slog.Logger, d *db.DB, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		var state string
+		var registered, pending, failed int
+		var oldest *int64
+		_ = d.QueryRowContext(ctx, `SELECT status FROM games WHERE status IN ('DRAFT','REGISTRATION','WAITING','ACTIVE') LIMIT 1`).Scan(&state)
+		_ = d.QueryRowContext(ctx, `SELECT COUNT(*) FROM participants WHERE status='REGISTERED'`).Scan(&registered)
+		_ = d.QueryRowContext(ctx, `SELECT COUNT(*) FROM notifications WHERE status='PENDING'`).Scan(&pending)
+		_ = d.QueryRowContext(ctx, `SELECT COUNT(*) FROM notifications WHERE status='FAILED'`).Scan(&failed)
+		_ = d.QueryRowContext(ctx, `SELECT MIN(created_at) FROM notifications WHERE status='PENDING'`).Scan(&oldest)
+		var oldestAge int64
+		if oldest != nil {
+			oldestAge = time.Now().UnixMilli() - *oldest
+			if oldestAge < 0 {
+				oldestAge = 0
+			}
+		}
+		logger.Info("app.operational_summary",
+			slog.String("event", "app.operational_summary"), slog.String("component", "app"),
+			slog.String("game_state", state), slog.Int("participants", registered),
+			slog.Int("pending_count", pending), slog.Int("failed_count", failed),
+			slog.Int64("oldest_pending_age_ms", oldestAge))
+	}
 }
 
 // clockReal is the production clock.

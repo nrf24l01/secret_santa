@@ -196,7 +196,9 @@ func (s *Service) processEvent(ctx context.Context, q repository.DBTX, evID, gam
 			if err := s.notifyRegistered(ctx, q, g, "game.closed", fmt.Sprintf(`{"Title":%q}`, g.Title), "reg_closed_"+fmt.Sprint(gameID)+"_"+fmt.Sprint(version)); err != nil {
 				return err
 			}
-			s.log.Info("scheduler.event.processed", logx.Event("scheduler.event.processed"), logx.Component("scheduler"), slog.String("event_type", typ), slog.Int64("game_id", gameID))
+			var notifCount int
+			_ = q.QueryRowContext(ctx, `SELECT COUNT(*) FROM notifications WHERE idempotency_key LIKE ?`, "reg_rem_"+typ+"_"+fmt.Sprint(gameID)+"_"+fmt.Sprint(version)+"%").Scan(&notifCount)
+			s.log.Info("scheduler.event.processed", logx.Event("scheduler.event.processed"), logx.Component("scheduler"), slog.String("event_type", typ), slog.Int64("game_id", gameID), slog.Int("notifications", notifCount))
 		}
 	case EventGiftDeadlineDone:
 		switch g.Status {
@@ -250,6 +252,7 @@ func isTransition(typ string) bool {
 }
 
 func (s *Service) cancelEvent(ctx context.Context, q repository.DBTX, id int64) error {
+	s.log.Debug("scheduler.event.skipped", logx.Event("scheduler.event.skipped"), logx.Component("scheduler"), slog.Int64("event_id", id), slog.String("reason", "stale_schedule_version"))
 	_, err := q.ExecContext(ctx, `UPDATE scheduled_events SET status='CANCELLED', processed_at=? WHERE id=?`, s.nowMillis(), id)
 	return err
 }

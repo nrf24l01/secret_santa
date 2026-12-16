@@ -88,6 +88,10 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 		return 0, fmt.Errorf("chat: rate check: %w", err)
 	}
 	if sent >= RateLimit {
+		// Actor-only metadata: no counterpart information (spec section 16.2).
+		var rateActor int64
+		_ = tx.QueryRowContext(ctx, `SELECT u.telegram_id FROM participants p JOIN users u ON u.id=p.user_id WHERE p.id=?`, senderParticipantID).Scan(&rateActor)
+		s.log.Warn("chat.rate_limited", logx.Event("chat.rate_limited"), logx.Component("chat"), slog.Int64("actor", rateActor))
 		return 0, fmt.Errorf("chat: rate limit reached, try again later")
 	}
 	// Resolve the conversation and counterpart from the assignment.

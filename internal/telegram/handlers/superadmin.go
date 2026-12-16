@@ -72,7 +72,7 @@ func (h *Hub) adminCommand(ctx context.Context, tx repository.DBTX, env Envelope
 		}
 		return h.adminDashboard(ctx, tx, env)
 	case "/cancel_game":
-		if err := h.giftSvc.CancelGame(ctx, tx, h.currentGameID(ctx, tx)); err != nil {
+		if err := h.giftSvc.CancelGame(ctx, tx, env.From.ID, h.currentGameID(ctx, tx)); err != nil {
 			return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 		}
 		return h.adminDashboard(ctx, tx, env)
