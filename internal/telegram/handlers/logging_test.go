@@ -74,20 +74,48 @@ func TestUserActionLogging(t *testing.T) {
 			records = append(records, m)
 		}
 	}
-	if len(records) != 3 {
-		t.Fatalf("user.action records = %d, want 3:\n%s", len(records), out)
+	// Free text: phase=start (category "text") then the session-specific
+	// record; callback + command produce start/done pairs.
+	if len(records) < 6 {
+		t.Fatalf("user.action records = %d, want >=6:\n%s", len(records), out)
 	}
-	if records[0]["actor"] != float64(777) || records[0]["action"] != "text:ignored" {
+	if records[0]["actor"] != float64(777) || records[0]["action"] != "text" || records[0]["phase"] != "start" {
 		t.Errorf("record 0 = %v", records[0])
 	}
-	if records[1]["action"] != "sadm:toggle" {
-		t.Errorf("callback category must be prefix-only: %v", records[1])
+	var ignoredFound bool
+	for _, r := range records {
+		if r["action"] == "text:ignored" {
+			ignoredFound = true
+		}
 	}
-	if records[1]["level"] != "INFO" {
-		t.Errorf("mutating action must log at INFO: %v", records[1]["level"])
+	if !ignoredFound {
+		t.Errorf("text:ignored record missing:\n%s", out)
 	}
-	if records[2]["action"] != "/admin" || records[2]["level"] != "INFO" {
-		t.Errorf("record 2 = %v", records[2])
+	// Callback: start + done with the same operation_id.
+	var pair []map[string]any
+	for _, r := range records {
+		if r["action"] == "sadm:toggle" {
+			pair = append(pair, r)
+		}
+	}
+	if len(pair) != 2 || pair[0]["phase"] != "start" || pair[1]["phase"] != "done" {
+		t.Errorf("callback must log start+done pair: %v", pair)
+	}
+	if pair[0]["operation_id"] == "" || pair[0]["operation_id"] != pair[1]["operation_id"] {
+		t.Errorf("start/done must share operation_id: %v vs %v", pair[0]["operation_id"], pair[1]["operation_id"])
+	}
+	if pair[0]["level"] != "INFO" {
+		t.Errorf("mutating action must log at INFO: %v", pair[0]["level"])
+	}
+	// The admin command pair also present.
+	var admin []map[string]any
+	for _, r := range records {
+		if r["action"] == "/admin" {
+			admin = append(admin, r)
+		}
+	}
+	if len(admin) != 2 || admin[0]["phase"] != "start" || admin[1]["phase"] != "done" {
+		t.Errorf("command must log start+done: %v", admin)
 	}
 	_ = os.Getenv
 }

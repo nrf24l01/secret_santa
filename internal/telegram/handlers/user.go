@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -272,7 +274,9 @@ func (h *Hub) answerCallback(ctx context.Context, env Envelope) {
 }
 
 // HandleEnvelopeTx processes an envelope within a caller-owned transaction
-// (used by the router, which owns the dedup transaction).
+// (used by the router, which owns the dedup transaction). Every handled
+// update produces a phase=start / phase=done pair of user.action records
+// with the actor ID and a per-operation correlation ID.
 func (h *Hub) HandleEnvelopeTx(ctx context.Context, tx repository.DBTX, env Envelope) error {
 	h.pending = nil // stale buffer from a previous failed handling is dropped
 	h.answerCallback(ctx, env)
@@ -280,9 +284,14 @@ func (h *Hub) HandleEnvelopeTx(ctx context.Context, tx repository.DBTX, env Enve
 	if err != nil {
 		return err
 	}
+	category := actionCategory(env)
+	opID := newOperationID()
+	h.logUserPhase(slog.LevelDebug, env, category, "start", opID)
 	if err := h.dispatch(ctx, tx, env, userID); err != nil {
+		h.logUserPhase(slog.LevelWarn, env, category, "failed", opID)
 		return err
 	}
+	h.logUserPhase(slog.LevelDebug, env, category, "done", opID)
 	return nil
 }
 
@@ -381,12 +390,18 @@ func (h *Hub) HandleEnvelope(ctx context.Context, env Envelope) error {
 	if err != nil {
 		return err
 	}
+	category := actionCategory(env)
+	opID := newOperationID()
+	h.logUserPhase(slog.LevelDebug, env, category, "start", opID)
 	if err := h.dispatch(ctx, tx, env, userID); err != nil {
+		h.logUserPhase(slog.LevelWarn, env, category, "failed", opID)
 		return err
 	}
 	if err := tx.Commit(); err != nil {
+		h.logUserPhase(slog.LevelWarn, env, category, "failed", opID)
 		return err
 	}
+	h.logUserPhase(slog.LevelDebug, env, category, "done", opID)
 	return h.Flush(ctx)
 }
 
@@ -428,6 +443,26 @@ func (h *Hub) logUserEvent(level slog.Level, env Envelope, action string, fields
 	h.log.Log(context.Background(), level, "user.action", args...)
 }
 
+// logUserPhase logs a user.action record with a lifecycle phase (start /
+// done / failed) and a per-operation correlation ID. Mutating actions log
+// at INFO so state changes are visible at the default level.
+func (h *Hub) logUserPhase(level slog.Level, env Envelope, action, phase, opID string) {
+	if mutatingActions[action] {
+		level = slog.LevelInfo
+	}
+	h.logUserEvent(level, env, action,
+		slog.String("phase", phase), slog.String("operation_id", opID))
+}
+
+// newOperationID returns a short opaque per-operation correlation ID.
+func newOperationID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
+
 // mutatingActions lists action categories that change state; they are
 // logged at INFO so they are visible at the default level. Everything else
 // (menus, views, help) is logged at DEBUG.
@@ -453,17 +488,10 @@ func (h *Hub) dispatch(ctx context.Context, tx repository.DBTX, env Envelope, us
 	if env.Type == "" {
 		return nil
 	}
-	category := actionCategory(env)
 	// Free text is logged inside freeText with the session state.
 	if env.Type == "message" && !strings.HasPrefix(env.Text, "/") {
 		return h.freeText(ctx, tx, env, userID)
 	}
-	// Every user action is logged; the category carries no private content.
-	level := slog.LevelDebug
-	if mutatingActions[category] {
-		level = slog.LevelInfo
-	}
-	h.logUserEvent(level, env, category)
 	// Commands first (spec section 14).
 	if env.Type == "message" && strings.HasPrefix(env.Text, "/") {
 		return h.command(ctx, tx, env, userID)

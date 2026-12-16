@@ -54,10 +54,10 @@ func (h *Hub) freeText(ctx context.Context, tx repository.DBTX, env Envelope, us
 	if err != nil {
 		// No session: the text is ignored; log the drop for diagnostics
 		// without the content.
-		h.logUserEvent(slog.LevelDebug, env, "text:ignored")
+		h.logUserPhase(slog.LevelDebug, env, "text:ignored", "start", newOperationID())
 		return nil
 	}
-	h.logUserEvent(slog.LevelInfo, env, "text:"+string(sess.State))
+	h.logUserPhase(slog.LevelInfo, env, "text:"+string(sess.State), "done", newOperationID())
 	switch sess.State {
 	case sessionAwaitingWishlist:
 		return h.saveWishlist(ctx, tx, env, userID)
