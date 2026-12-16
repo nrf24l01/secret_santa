@@ -25,15 +25,16 @@ type User struct {
 
 // Envelope is the minimal parsed view of an update.
 type Envelope struct {
-	UpdateID     int64
-	Type         string // "message", "callback", or "" (ignored update)
-	ChatID       int64
-	From         User
-	Text         string
-	Caption      string // photo caption when the message carries an image
-	PhotoFileID  string // largest photo variant when the message carries an image
-	CallbackID   string
-	CallbackData string
+	UpdateID      int64
+	Type          string // "message", "callback", or "" (ignored update)
+	ChatID        int64
+	From          User
+	Text          string
+	Caption       string // photo caption when the message carries an image
+	PhotoFileID   string // largest photo variant when the message carries an image
+	CallbackMsgID int64  // message the pressed button is attached to
+	CallbackID    string
+	CallbackData  string
 }
 
 // Handler processes one envelope inside the router's transaction.
@@ -138,16 +139,26 @@ func envelope(u models.Update) Envelope {
 			chatID = m.Chat.ID
 		}
 		return Envelope{
-			UpdateID:     u.ID,
-			Type:         "callback",
-			ChatID:       chatID,
-			From:         toUser(&u.CallbackQuery.From),
-			CallbackID:   u.CallbackQuery.ID,
-			CallbackData: u.CallbackQuery.Data,
+			UpdateID:      u.ID,
+			Type:          "callback",
+			ChatID:        chatID,
+			From:          toUser(&u.CallbackQuery.From),
+			CallbackID:    u.CallbackQuery.ID,
+			CallbackData:  u.CallbackQuery.Data,
+			CallbackMsgID: callbackMessageID(u.CallbackQuery),
 		}
 	default:
 		return Envelope{UpdateID: u.ID}
 	}
+}
+
+// callbackMessageID returns the ID of the message the pressed button is
+// attached to (0 when unavailable, e.g. inline-mode callbacks).
+func callbackMessageID(cb *models.CallbackQuery) int64 {
+	if cb == nil || cb.Message.Message == nil {
+		return 0
+	}
+	return int64(cb.Message.Message.ID)
 }
 
 // largestPhotoID returns the file ID of the largest photo variant.

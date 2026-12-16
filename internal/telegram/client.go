@@ -181,6 +181,10 @@ func (c *Client) EditMessage(ctx context.Context, chatID, msgID int64, html stri
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: boolPtr(true)},
 	})
 	if err != nil {
+		// Editing to identical text is a Telegram-side 400; harmless.
+		if strings.Contains(err.Error(), "message is not modified") {
+			return nil
+		}
 		return fmt.Errorf("telegram: edit message: %w", err)
 	}
 	return nil

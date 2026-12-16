@@ -52,13 +52,14 @@ type Outbound struct {
 }
 
 type Hub struct {
-	pending  []Outbound
-	db       *db.DB
-	clk      clock.Clock
-	sender   Sender
-	sessions *session.Store
-	bundle   *messages.Atomic
-	tplDir   string
+	callbackMsgID int64 // message a pressed button is attached to
+	pending       []Outbound
+	db            *db.DB
+	clk           clock.Clock
+	sender        Sender
+	sessions      *session.Store
+	bundle        *messages.Atomic
+	tplDir        string
 
 	gameSvc  *game.Service
 	regSvc   *registration.Service
@@ -198,7 +199,7 @@ func (h *Hub) Render(ctx context.Context, chatID int64, templateID string, data 
 	if err != nil {
 		return telegram.Permanent(err)
 	}
-	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb})
+	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb, EditOf: h.callbackMsgID})
 	return nil
 }
 
@@ -219,7 +220,7 @@ func (h *Hub) RenderPrompt(ctx context.Context, chatID, userID int64, templateID
 
 // RenderText buffers pre-rendered HTML (composed by trusted code paths).
 func (h *Hub) RenderText(ctx context.Context, chatID int64, html string, kb telegram.InlineKeyboard) error {
-	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb})
+	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb, EditOf: h.callbackMsgID})
 	return nil
 }
 
@@ -230,9 +231,11 @@ func (h *Hub) Flush(ctx context.Context) error {
 	var firstErr error
 	for _, o := range pending {
 		if o.EditOf != 0 {
-			// In-place status update: edit the existing message.
-			if err := h.sender.EditMessage(ctx, o.ChatID, o.EditOf, o.HTML); err != nil && firstErr == nil {
-				firstErr = err
+			// In-place UI update: edit the message the button was pressed
+			// on. Edit failures (identical text, message too old) are
+			// cosmetic and must never fail the operation.
+			if err := h.sender.EditMessage(ctx, o.ChatID, o.EditOf, o.HTML); err != nil {
+				h.log.Debug("ui.edit.skipped", slog.String("error_kind", logx.SafeErr(err)))
 			}
 			continue
 		}
@@ -279,6 +282,10 @@ func (h *Hub) answerCallback(ctx context.Context, env Envelope) {
 // with the actor ID and a per-operation correlation ID.
 func (h *Hub) HandleEnvelopeTx(ctx context.Context, tx repository.DBTX, env Envelope) error {
 	h.pending = nil // stale buffer from a previous failed handling is dropped
+	h.callbackMsgID = 0
+	if env.Type == "callback" {
+		h.callbackMsgID = env.CallbackMsgID
+	}
 	h.answerCallback(ctx, env)
 	userID, err := ensureUser(ctx, tx, env.From)
 	if err != nil {
@@ -380,6 +387,10 @@ func (h *Hub) CommandSets() []commandSet {
 // dispatch now takes the resolved user ID.
 func (h *Hub) HandleEnvelope(ctx context.Context, env Envelope) error {
 	h.pending = nil // stale buffer from a previous failed handling is dropped
+	h.callbackMsgID = 0
+	if env.Type == "callback" {
+		h.callbackMsgID = env.CallbackMsgID
+	}
 	h.answerCallback(ctx, env)
 	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {
