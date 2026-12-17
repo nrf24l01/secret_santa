@@ -43,7 +43,7 @@ type Sender interface {
 	// HTML caption; empty caption sends the image alone.
 	SendPhoto(ctx context.Context, chatID int64, fileID, caption string, kb telegram.InlineKeyboard) (int64, error)
 	// EditMessage replaces the text of a previously sent bot message.
-	EditMessage(ctx context.Context, chatID, msgID int64, html string) error
+	EditMessage(ctx context.Context, chatID, msgID int64, html string, kb telegram.InlineKeyboard) error
 }
 
 // RenderFunc renders a stored payload snapshot through the trusted bundle.
@@ -294,7 +294,7 @@ func (o *Outbox) editChatStatus(ctx context.Context, c claimRecord, templateID s
 		return
 	}
 	editCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err = o.sender.EditMessage(editCtx, c.chatID, c.statusMsgID, html)
+	err = o.sender.EditMessage(editCtx, c.chatID, c.statusMsgID, html, nil)
 	cancel()
 	if err != nil {
 		// Editing may fail (message too old, chat cleared) — delivery state

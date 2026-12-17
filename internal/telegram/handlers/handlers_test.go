@@ -69,7 +69,7 @@ func (m *mockSender) SendPhoto(_ context.Context, chatID int64, _ string, captio
 	return 1, nil
 }
 
-func (m *mockSender) EditMessage(_ context.Context, chatID, _ int64, html string) error {
+func (m *mockSender) EditMessage(_ context.Context, chatID, _ int64, html string, _ telegram.InlineKeyboard) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.last = html

@@ -78,7 +78,7 @@ type Hub struct {
 type Sender interface {
 	SendMessage(ctx context.Context, chatID int64, html string, kb telegram.InlineKeyboard) (int64, error)
 	SendPhoto(ctx context.Context, chatID int64, fileID, caption string, kb telegram.InlineKeyboard) (int64, error)
-	EditMessage(ctx context.Context, chatID, msgID int64, html string) error
+	EditMessage(ctx context.Context, chatID, msgID int64, html string, kb telegram.InlineKeyboard) error
 	AnswerCallback(ctx context.Context, callbackID, text string) error
 }
 
@@ -234,7 +234,7 @@ func (h *Hub) Flush(ctx context.Context) error {
 			// In-place UI update: edit the message the button was pressed
 			// on. Edit failures (identical text, message too old) are
 			// cosmetic and must never fail the operation.
-			if err := h.sender.EditMessage(ctx, o.ChatID, o.EditOf, o.HTML); err != nil {
+			if err := h.sender.EditMessage(ctx, o.ChatID, o.EditOf, o.HTML, o.KB); err != nil {
 				h.log.Debug("ui.edit.skipped", slog.String("error_kind", logx.SafeErr(err)))
 			}
 			continue

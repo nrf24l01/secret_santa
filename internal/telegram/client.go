@@ -171,15 +171,28 @@ func (c *Client) SendPhoto(ctx context.Context, chatID int64, fileID, caption st
 	return int64(msg.ID), nil
 }
 
-// EditMessage replaces the text of a previously sent bot message.
-func (c *Client) EditMessage(ctx context.Context, chatID, msgID int64, html string) error {
-	_, err := c.api.EditMessageText(ctx, &bot.EditMessageTextParams{
+// EditMessage replaces the text (and reply keyboard) of a previously sent
+// bot message.
+func (c *Client) EditMessage(ctx context.Context, chatID, msgID int64, html string, kb InlineKeyboard) error {
+	params := &bot.EditMessageTextParams{
 		ChatID:             chatID,
 		MessageID:          int(msgID),
 		Text:               html,
 		ParseMode:          models.ParseModeHTML,
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: boolPtr(true)},
-	})
+	}
+	if kb != nil {
+		rows := make([][]models.InlineKeyboardButton, 0, len(kb))
+		for _, row := range kb {
+			buttons := make([]models.InlineKeyboardButton, 0, len(row))
+			for _, b := range row {
+				buttons = append(buttons, models.InlineKeyboardButton{Text: b.Text, CallbackData: b.Data})
+			}
+			rows = append(rows, buttons)
+		}
+		params.ReplyMarkup = models.InlineKeyboardMarkup{InlineKeyboard: rows}
+	}
+	_, err := c.api.EditMessageText(ctx, params)
 	if err != nil {
 		// Editing to identical text is a Telegram-side 400; harmless.
 		if strings.Contains(err.Error(), "message is not modified") {

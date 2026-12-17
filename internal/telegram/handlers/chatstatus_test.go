@@ -21,7 +21,7 @@ type statusRecorder struct {
 	sentIDs []int64
 }
 
-func (s *statusRecorder) EditMessage(_ context.Context, _, _ int64, html string) error {
+func (s *statusRecorder) EditMessage(_ context.Context, _, _ int64, html string, _ telegram.InlineKeyboard) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.edits = append(s.edits, html)

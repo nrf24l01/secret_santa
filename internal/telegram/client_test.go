@@ -114,3 +114,32 @@ func TestSplitHTMLKeepsTagsBalanced(t *testing.T) {
 		}
 	}
 }
+
+// TestEditMessageSendsKeyboard is the regression for lost buttons: an
+// editMessageText call must carry the reply keyboard (Telegram replaces the
+// whole message markup on edit).
+func TestEditMessageSendsKeyboard(t *testing.T) {
+	var mu sync.Mutex
+	var body string
+	srv := newMockAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		buf := make([]byte, 8192)
+		n, _ := r.Body.Read(buf)
+		mu.Lock()
+		body = string(buf[:n])
+		mu.Unlock()
+		okJSON(w, map[string]any{"message_id": 1})
+	})
+	c, err := New("T", srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kb := InlineKeyboard{{{Text: "Назад", Data: "btn:back"}}}
+	if err := c.EditMessage(context.Background(), 42, 10, "новый текст", kb); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(body, "btn:back") || !strings.Contains(body, "inline_keyboard") {
+		t.Errorf("keyboard not sent with edit, body: %s", body)
+	}
+}
