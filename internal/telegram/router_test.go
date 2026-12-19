@@ -98,6 +98,9 @@ func TestRouterRoutesCommandsAndCallbacks(t *testing.T) {
 	if lastEnvelope.From.ID != 777 {
 		t.Errorf("from: %+v", lastEnvelope.From)
 	}
+	if err := r.Handle(t.Context(), rawUpdate(msgUpdate(3, "private", "текст"))); err != nil || lastEnvelope.MessageID != 3 {
+		t.Fatalf("missing input message ID: %+v %v", lastEnvelope, err)
+	}
 }
 
 func TestRouterUpsertsUserProfile(t *testing.T) {

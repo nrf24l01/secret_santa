@@ -203,6 +203,12 @@ func (c *Client) EditMessage(ctx context.Context, chatID, msgID int64, html stri
 	return nil
 }
 
+// DeleteMessage removes a processed private input or superseded panel.
+func (c *Client) DeleteMessage(ctx context.Context, chatID, msgID int64) error {
+	_, err := c.api.DeleteMessage(ctx, &bot.DeleteMessageParams{ChatID: chatID, MessageID: int(msgID)})
+	return err
+}
+
 // AnswerCallback answers a callback query.
 func (c *Client) AnswerCallback(ctx context.Context, callbackID, text string) error {
 	_, err := c.api.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{

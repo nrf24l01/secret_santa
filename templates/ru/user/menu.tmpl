@@ -1,5 +1,4 @@
 <b>{{ escape .Title }}</b>
 
-{{ if .HasRecipient }}Ты даришь подарок: {{ escape .RecipientName }}{{ if .RecipientUsername }} (@{{ escape .RecipientUsername }}){{ end }}.
-Вручение до {{ date .GiftDeadline .Timezone }}.
-{{ end }}
+{{ if .HasRecipient }}Ты даришь подарок: <b>{{ escape .RecipientName }}</b>{{ if .RecipientUsername }} (@{{ escape .RecipientUsername }}){{ end }}.
+{{ if .GiftDeadline }}Вручи подарок до {{ date .GiftDeadline .Timezone }}.{{ end }}{{ else }}Ты в списке. После жеребьёвки я напишу, кому ты даришь подарок.{{ end }}

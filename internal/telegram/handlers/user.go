@@ -49,9 +49,13 @@ type Outbound struct {
 	KB               telegram.InlineKeyboard
 	EditOf           int64
 	CapturePromptFor int64
+	panel            *panelView
+	cleanupID        int64
+	moveDown         bool
 }
 
 type Hub struct {
+	panelMu       sync.Mutex
 	callbackMsgID int64 // message a pressed button is attached to
 	pending       []Outbound
 	db            *db.DB
@@ -102,9 +106,6 @@ func NewHub(d *db.DB, clk clock.Clock, sender Sender, admins, superAdmins []int6
 		ordinaryAdmins: admins,
 		superAdmins:    superAdmins,
 		log:            log,
-	}
-	if bundle != nil {
-		bundlePtr = bundle
 	}
 	h.gameSvc = game.NewService(d, clk, log)
 	h.regSvc = registration.NewService(d.DB, clk, adminUnion(admins, superAdmins), log)
@@ -214,7 +215,7 @@ func (h *Hub) RenderPrompt(ctx context.Context, chatID, userID int64, templateID
 	if err != nil {
 		return telegram.Permanent(err)
 	}
-	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb, CapturePromptFor: userID})
+	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb, EditOf: h.callbackMsgID, CapturePromptFor: userID})
 	return nil
 }
 
@@ -230,6 +231,12 @@ func (h *Hub) Flush(ctx context.Context) error {
 	h.pending = nil
 	var firstErr error
 	for _, o := range pending {
+		if o.panel != nil {
+			if err := h.flushPanel(ctx, o); err != nil && firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		if o.EditOf != 0 {
 			// In-place UI update: edit the message the button was pressed
 			// on. Edit failures (identical text, message too old) are
@@ -366,7 +373,7 @@ func (h *Hub) CommandSets() []commandSet {
 		return nil
 	}
 	var userCmds []telegramCmd
-	for _, id := range []string{"start", "join", "leave", "wish", "my_wish", "recipient", "ask", "santa", "status", "cancel", "help"} {
+	for _, id := range []string{"start", "join", "leave", "wish", "my_wish", "recipient", "ask", "santa", "chats", "status", "cancel", "help"} {
 		userCmds = append(userCmds, telegramCmd{Command: id, Description: b.CmdDescription(id)})
 	}
 	var adminCmds []telegramCmd
@@ -496,6 +503,42 @@ var mutatingActions = map[string]bool{
 }
 
 func (h *Hub) dispatch(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
+	participantAction := false
+	if env.Type == "callback" {
+		for _, prefix := range []string{"btn:", "chat:", "wish:", "reg:"} {
+			if strings.HasPrefix(env.CallbackData, prefix) {
+				participantAction = true
+			}
+		}
+	} else if strings.HasPrefix(env.Text, "/") {
+		switch strings.TrimSuffix(strings.Fields(env.Text)[0], "@me") {
+		case "/start", "/join", "/leave", "/wish", "/my_wish", "/recipient", "/ask", "/santa", "/chats", "/status", "/cancel", "/help":
+			participantAction = true
+		}
+	}
+	if participantAction {
+		// Navigating away must never leave the old addressee armed.
+		if err := session.ClearTxf(ctx, tx, userID); err != nil {
+			return err
+		}
+	}
+	if err := h.dispatchUpdate(ctx, tx, env, userID); err != nil {
+		return err
+	}
+	if participantAction {
+		for i := range h.pending {
+			o := &h.pending[i]
+			if o.panel == nil {
+				o.panel = &panelView{}
+			}
+			o.cleanupID = env.MessageID
+			o.moveDown = env.CallbackPhoto || env.Text == "/start"
+		}
+	}
+	return nil
+}
+
+func (h *Hub) dispatchUpdate(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	if env.Type == "" {
 		return nil
 	}
@@ -534,11 +577,7 @@ func (h *Hub) command(ctx context.Context, tx repository.DBTX, env Envelope, use
 	cmd := strings.Fields(env.Text)[0]
 	cmd = strings.TrimSuffix(cmd, "@me")
 	switch cmd {
-	case "/start":
-		_ = session.ClearTxf(ctx, tx, userID)
-		return h.showMenu(ctx, tx, env, userID)
-	case "/cancel":
-		_ = session.ClearTxf(ctx, tx, userID)
+	case "/start", "/cancel":
 		return h.showMenu(ctx, tx, env, userID)
 	case "/join":
 		return h.join(ctx, tx, env, userID)
@@ -591,7 +630,7 @@ func (h *Hub) showMenu(ctx context.Context, tx repository.DBTX, env Envelope, us
 	case domain.StatusRegistration:
 		p, found := h.participant(ctx, tx, userID, g.ID)
 		if found && p.status == domain.PartRegistered {
-			return h.Render(ctx, env.ChatID, "user.menu", userMenuDTO(h, g, p), replyKeyboard(b, "my_wishes", "edit_wishes", "withdraw"))
+			return h.Render(ctx, env.ChatID, "user.menu", userMenuDTO(h, g, p), replyKeyboard(b, "my_wishes", "withdraw"))
 		}
 		if found && p.status == domain.PartExcluded {
 			return h.Render(ctx, env.ChatID, "registration.closed", nil, nil)
@@ -607,7 +646,7 @@ func (h *Hub) showMenu(ctx context.Context, tx repository.DBTX, env Envelope, us
 	case domain.StatusWaiting:
 		p, found := h.participant(ctx, tx, userID, g.ID)
 		if found && p.status == domain.PartRegistered {
-			return h.Render(ctx, env.ChatID, "game.waiting", messages.WaitingDTO{Title: g.Title}, replyKeyboard(b, "my_wishes", "edit_wishes"))
+			return h.Render(ctx, env.ChatID, "game.waiting", messages.WaitingDTO{Title: g.Title}, replyKeyboard(b, "my_wishes"))
 		}
 		return h.Render(ctx, env.ChatID, "game.closed", messages.GameClosedDTO{Title: g.Title}, nil)
 	case domain.StatusActive:
@@ -640,8 +679,6 @@ func activeKeyboard(b *messages.Bundle) telegram.InlineKeyboard {
 		{telegram.Button{Text: b.Button("recipient_wishes"), Data: "wish:recipient"}},
 		{telegram.Button{Text: b.Button("chat_recipient"), Data: "chat:to_recipient"}},
 		{telegram.Button{Text: b.Button("chat_santa"), Data: "chat:to_santa"}},
-		{telegram.Button{Text: b.Button("chat_history"), Data: "chat:history"}},
 		{telegram.Button{Text: b.Button("my_wishes"), Data: "btn:my_wishes"}},
-		{telegram.Button{Text: b.Button("edit_wishes"), Data: "wish:edit"}},
 	}
 }

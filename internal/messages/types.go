@@ -55,8 +55,9 @@ type AssignmentDTO struct {
 
 // WishlistCurrentDTO shows the user's own wishes.
 type WishlistCurrentDTO struct {
-	Content    string
-	HasContent bool
+	Content                 string
+	HasContent              bool
+	Editing, Saved, Invalid bool
 }
 
 // WishlistChangedDTO notifies the giver about a wish diff.

@@ -26,6 +26,8 @@ type User struct {
 // Envelope is the minimal parsed view of an update.
 type Envelope struct {
 	UpdateID      int64
+	MessageID     int64
+	CallbackPhoto bool
 	Type          string // "message", "callback", or "" (ignored update)
 	ChatID        int64
 	From          User
@@ -126,6 +128,7 @@ func envelope(u models.Update) Envelope {
 	case u.Message != nil:
 		return Envelope{
 			UpdateID:    u.ID,
+			MessageID:   int64(u.Message.ID),
 			Type:        "message",
 			ChatID:      u.Message.Chat.ID,
 			From:        toUser(u.Message.From),
@@ -135,8 +138,10 @@ func envelope(u models.Update) Envelope {
 		}
 	case u.CallbackQuery != nil:
 		chatID := int64(0)
+		photo := false
 		if m := u.CallbackQuery.Message.Message; m != nil {
 			chatID = m.Chat.ID
+			photo = len(m.Photo) > 0
 		}
 		return Envelope{
 			UpdateID:      u.ID,
@@ -146,6 +151,7 @@ func envelope(u models.Update) Envelope {
 			CallbackID:    u.CallbackQuery.ID,
 			CallbackData:  u.CallbackQuery.Data,
 			CallbackMsgID: callbackMessageID(u.CallbackQuery),
+			CallbackPhoto: photo,
 		}
 	default:
 		return Envelope{UpdateID: u.ID}

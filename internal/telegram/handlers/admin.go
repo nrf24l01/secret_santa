@@ -26,28 +26,6 @@ const (
 	sessionAwaitingChatReply     = session.StateAwaitingChatReply
 )
 
-// telegram2 is a local alias for keyboard return values.
-type telegram2 = telegram.InlineKeyboard
-
-// keys returns the current bundle or panics-safe empty.
-func keys() *messages.Bundle { return bundlePtr }
-
-// bundlePtr is set by NewHub (kept as a package var for helper functions).
-var bundlePtr *messages.Bundle
-
-// replyKeyboardKeys builds a column layout: one button per row.
-func replyKeyboardKeys(b *messages.Bundle, keys ...string) telegram.InlineKeyboard {
-	var kb telegram.InlineKeyboard
-	for _, k := range keys {
-		kb = append(kb, []telegram.Button{{Text: b.Button(k), Data: "btn:" + k}})
-	}
-	return kb
-}
-
-func activeKeyboardKeys(b *messages.Bundle) telegram.InlineKeyboard {
-	return activeKeyboard(b)
-}
-
 // freeText routes free text to the active session.
 func (h *Hub) freeText(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	sess, err := h.sessions.GetTx(ctx, tx, userID)
@@ -60,6 +38,9 @@ func (h *Hub) freeText(ctx context.Context, tx repository.DBTX, env Envelope, us
 	h.logUserPhase(slog.LevelInfo, env, "text:"+string(sess.State), "done", newOperationID())
 	switch sess.State {
 	case sessionAwaitingWishlist:
+		if sess.GameID != 0 && sess.GameID != h.envGameIDTx(ctx, tx) {
+			return session.ClearTxf(ctx, tx, userID)
+		}
 		return h.saveWishlist(ctx, tx, env, userID)
 	case sessionAwaitingChatRecipient, sessionAwaitingChatSanta:
 		return h.sendChat(ctx, tx, env, userID, sess.State == sessionAwaitingChatSanta)
@@ -105,11 +86,11 @@ func (h *Hub) callback(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return h.showMenu(ctx, tx, env, userID)
 	case data == "wish:recipient":
 		return h.showRecipient(ctx, tx, env, userID)
-	case data == "chat:to_recipient":
+	case data == "chat:to_recipient" || data == "btn:chat_recipient":
 		return h.startChatCompose(ctx, tx, env, userID, false)
-	case data == "chat:to_santa":
+	case data == "chat:to_santa" || data == "btn:chat_santa":
 		return h.startChatCompose(ctx, tx, env, userID, true)
-	case data == "chat:history":
+	case data == "chat:history" || data == "btn:chat_history":
 		return h.showHistory(ctx, tx, env, userID)
 	case strings.HasPrefix(data, "chat:sendnow:") || strings.HasPrefix(data, "chat:delay:"):
 		notifID := atoi64(strings.SplitN(data, ":", 3)[2])
@@ -648,6 +629,5 @@ func (h *Hub) reloadTemplates(ctx context.Context, tx repository.DBTX, env Envel
 		return h.RenderText(ctx, env.ChatID, "Шаблоны не прошли проверку, прежние сохранены.", nil)
 	}
 	h.bundle.Swap(bundle)
-	bundlePtr = bundle
 	return h.RenderText(ctx, env.ChatID, "Шаблоны перезагружены.", nil)
 }

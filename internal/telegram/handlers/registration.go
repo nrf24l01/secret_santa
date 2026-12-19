@@ -15,6 +15,7 @@ import (
 	"santa/internal/repository"
 	"santa/internal/service/chat"
 	"santa/internal/service/registration"
+	"santa/internal/service/wishlist"
 	"santa/internal/session"
 	"santa/internal/telegram"
 	"santa/internal/worker"
@@ -93,7 +94,7 @@ func (h *Hub) join(ctx context.Context, tx repository.DBTX, env Envelope, userID
 	if err := h.Render(ctx, env.ChatID, "registration.registered", messages.RegisteredDTO{}, replyKeyboard(h.bundle.Get(), "skip")); err != nil {
 		return err
 	}
-	return h.sessions.SetTxf(ctx, tx, userID, sessionAwaitingWishlist, "", 0)
+	return h.sessions.SetTxf(ctx, tx, userID, sessionAwaitingWishlist, "", h.envGameIDTx(ctx, tx))
 }
 
 // decline handles explicit refusal (idempotent, no registration).
@@ -134,7 +135,7 @@ func (h *Hub) startWishEdit(ctx context.Context, tx repository.DBTX, env Envelop
 		return err
 	}
 	cur, has, _, _ := h.wishSvc.Latest(ctx, tx, p.id)
-	dto := messages.WishlistCurrentDTO{Content: cur, HasContent: has}
+	dto := messages.WishlistCurrentDTO{Content: cur, HasContent: has, Editing: true}
 	return h.Render(ctx, env.ChatID, "wishlist.current", dto, replyKeyboard(h.bundle.Get(), "cancel"))
 }
 
@@ -150,11 +151,30 @@ func (h *Hub) saveWishlist(ctx context.Context, tx repository.DBTX, env Envelope
 		_ = session.ClearTxf(ctx, tx, userID)
 		return nil
 	}
-	if _, _, err := h.wishSvc.Save(ctx, tx, p.id, env.Text); err != nil {
-		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
+	if strings.TrimSpace(env.Text) == "" || len([]rune(env.Text)) > wishlist.MaxLength {
+		if err := h.Render(ctx, env.ChatID, "wishlist.current", messages.WishlistCurrentDTO{Invalid: true}, replyKeyboard(h.bundle.Get(), "cancel")); err != nil {
+			return err
+		}
+		h.pending[len(h.pending)-1].panel = &panelView{}
+		return nil
 	}
-	_ = session.ClearTxf(ctx, tx, userID)
-	return h.Render(ctx, env.ChatID, "user.menu", userMenuDTO(h, g, p), menuKeysFor(g.Status))
+	if g.GiftDeadline != 0 && g.GiftDeadline <= h.clk.Now().UnixMilli() {
+		_ = session.ClearTxf(ctx, tx, userID)
+		return h.showMenu(ctx, tx, env, userID)
+	}
+	if _, _, err := h.wishSvc.Save(ctx, tx, p.id, env.Text); err != nil {
+		return err
+	}
+	if err := session.ClearTxf(ctx, tx, userID); err != nil {
+		return err
+	}
+	if err := h.renderWishes(ctx, tx, env, userID, true); err != nil {
+		return err
+	}
+	o := &h.pending[len(h.pending)-1]
+	o.panel = &panelView{}
+	o.cleanupID = env.MessageID
+	return nil
 }
 
 func escapeErr(s string) string {
@@ -164,6 +184,10 @@ func escapeErr(s string) string {
 
 // showOwnWishes renders the current wishlist.
 func (h *Hub) showOwnWishes(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
+	return h.renderWishes(ctx, tx, env, userID, false)
+}
+
+func (h *Hub) renderWishes(ctx context.Context, tx repository.DBTX, env Envelope, userID int64, saved bool) error {
 	g, err := h.currentGame(ctx, tx)
 	if err != nil {
 		return h.Render(ctx, env.ChatID, "user.no_game", messages.NoGameDTO{}, nil)
@@ -172,9 +196,16 @@ func (h *Hub) showOwnWishes(ctx context.Context, tx repository.DBTX, env Envelop
 	if !found {
 		return nil
 	}
-	cur, has, _, _ := h.wishSvc.Latest(ctx, tx, p.id)
-	dto := messages.WishlistCurrentDTO{Content: cur, HasContent: has}
-	return h.Render(ctx, env.ChatID, "wishlist.current", dto, replyKeyboard(h.bundle.Get(), "edit_wishes", "delete_wishes"))
+	cur, has, _, err := h.wishSvc.Latest(ctx, tx, p.id)
+	if err != nil {
+		return err
+	}
+	dto := messages.WishlistCurrentDTO{Content: cur, HasContent: has, Saved: saved}
+	keys := []string{"edit_wishes"}
+	if has {
+		keys = append(keys, "delete_wishes")
+	}
+	return h.Render(ctx, env.ChatID, "wishlist.current", dto, replyKeyboard(h.bundle.Get(), append(keys, "back")...))
 }
 
 // deleteWishlist removes the wishlist (creates an empty revision).
@@ -212,7 +243,7 @@ func (h *Hub) showRecipient(ctx context.Context, tx repository.DBTX, env Envelop
 		GiftDeadline:      g.GiftDeadline,
 		Timezone:          g.Timezone,
 	}
-	return h.Render(ctx, env.ChatID, "game.assignment", dto, replyKeyboard(h.bundle.Get(), "chat_recipient"))
+	return h.Render(ctx, env.ChatID, "game.assignment", dto, replyKeyboard(h.bundle.Get(), "chat_recipient", "back"))
 }
 
 // startChatCompose opens an anonymous chat input session.
@@ -418,7 +449,7 @@ func (h *Hub) showHelp(ctx context.Context, tx repository.DBTX, env Envelope) er
 			fmt.Fprintf(&sb, "/%s — %s\n", id, d)
 		}
 	}
-	return h.RenderText(ctx, env.ChatID, sb.String(), nil)
+	return h.RenderText(ctx, env.ChatID, sb.String(), replyKeyboard(b, "back"))
 }
 
 // showTerminal renders FINISHED/CANCELLED view with read-only assignment.
@@ -492,18 +523,6 @@ func textHash(s string) string {
 		sum = sum*31 + int64(r)
 	}
 	return fmt.Sprint(sum)
-}
-
-// menuKeysFor picks the participant menu keys for a state.
-func menuKeysFor(status domain.GameStatus) telegram2 {
-	b := keys()
-	switch status {
-	case domain.StatusRegistration, domain.StatusWaiting:
-		return replyKeyboardKeys(b, "my_wishes", "edit_wishes", "rules", "withdraw")
-	case domain.StatusActive:
-		return activeKeyboardKeys(b)
-	}
-	return replyKeyboardKeys(b, "main_menu")
 }
 
 func jsonMarshal(v any) []byte {

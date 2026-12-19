@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +14,69 @@ import (
 	"santa/internal/db"
 	"santa/internal/telegram"
 )
+
+type panelRecorder struct {
+	mockSender
+	sends              int
+	edited, deleted    []int64
+	failEdit, failSend bool
+	kb                 telegram.InlineKeyboard
+}
+
+func (r *panelRecorder) SendMessage(_ context.Context, chatID int64, text string, kb telegram.InlineKeyboard) (int64, error) {
+	if r.failSend {
+		return 0, errors.New("unavailable")
+	}
+	r.sends++
+	r.chat, r.last, r.kb = chatID, text, kb
+	return int64(100 + r.sends), nil
+}
+
+func (r *panelRecorder) EditMessage(_ context.Context, chatID, id int64, text string, kb telegram.InlineKeyboard) error {
+	if r.failEdit {
+		return errors.New("message missing")
+	}
+	r.edited = append(r.edited, id)
+	r.chat, r.last, r.kb = chatID, text, kb
+	return nil
+}
+
+func (r *panelRecorder) DeleteMessage(_ context.Context, _, id int64) error {
+	r.deleted = append(r.deleted, id)
+	return nil
+}
+
+func TestWishlistPanelLifecycle(t *testing.T) {
+	h, d, clk, _ := newHarness(t)
+	seedRegGame(t, d, clk)
+	r := &panelRecorder{}
+	h.sender = r
+	update := func(env Envelope) error {
+		env.ChatID, env.From.ID = 777, 777
+		env.From.DisplayName = "Имя"
+		return h.HandleEnvelope(t.Context(), env)
+	}
+	if err := update(Envelope{Type: "callback", CallbackMsgID: 75, CallbackData: "btn:join"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := update(Envelope{Type: "message", MessageID: 76, Text: "Чай & кофе"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.sends != 0 || !slices.Equal(r.edited, []int64{75, 75}) || !slices.Equal(r.deleted, []int64{76}) || !strings.Contains(r.last, "Пожелания сохранены") {
+		t.Fatalf("panel: %+v", r)
+	}
+	r.failEdit = true
+	if err := update(Envelope{Type: "callback", CallbackMsgID: 75, CallbackData: "btn:edit_wishes"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.sends != 1 || !slices.Equal(r.deleted, []int64{76, 75}) || !strings.Contains(r.last, "Чай &amp; кофе") {
+		t.Fatalf("replacement: %+v", r)
+	}
+	r.failSend = true
+	if err := update(Envelope{Type: "message", MessageID: 102, Text: "Кофе"}); err == nil || len(r.deleted) != 2 {
+		t.Fatalf("lost input on failed display: %v %+v", err, r)
+	}
+}
 
 // statusRecorder records edit calls so tests can assert the status line flow.
 type statusRecorder struct {
