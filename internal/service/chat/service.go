@@ -57,10 +57,14 @@ const (
 
 // HistoryItem is one rendered history entry.
 type HistoryItem struct {
-	Direction   string // "to" or "from"
-	Text        string
-	PhotoFileID string // non-empty marks a photo message
-	ID          int64
+	Direction             string // "to" or "from"
+	Text                  string
+	PhotoFileID           string // non-empty marks a photo message
+	ID                    int64
+	ReplyText             string
+	State                 string
+	NotificationID, DueAt int64
+	Attempts              int
 }
 
 // Service owns anonymous messaging.
@@ -134,7 +138,7 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 			FROM chat_messages m
 			JOIN assignments a ON a.id = m.assignment_id
 			JOIN games g ON g.id = a.game_id
-			WHERE m.id=? AND m.recipient_participant_id=? AND g.status='ACTIVE'`,
+			WHERE m.id=? AND m.recipient_participant_id=? AND m.delivery_state='SENT' AND g.status='ACTIVE'`,
 			*replyTo, senderParticipantID).Scan(&assignmentID, &counterpartID)
 		if err != nil {
 			return 0, 0, fmt.Errorf("chat: reply reference is not available to you")
@@ -266,25 +270,31 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	return msgID, notifID, nil
 }
 
-// History returns one conversation channel chronologically.
+// History returns both directions of one assignment, oldest first.
 func (s *Service) History(ctx context.Context, tx repository.DBTX, participantID int64, side Side) ([]HistoryItem, error) {
 	query := `
-		SELECT m.id, m.content, m.sender_participant_id, COALESCE(m.photo_file_id,'')
+		SELECT m.id, m.content, m.sender_participant_id, COALESCE(m.photo_file_id,''),
+			COALESCE(NULLIF(q.content,''), CASE WHEN q.photo_file_id<>'' THEN 'Фото' ELSE '' END),
+			CASE WHEN m.delivery_state='SENT' THEN 'SENT' ELSE COALESCE(n.status,m.delivery_state) END,
+			COALESCE(n.id,0), COALESCE(n.next_attempt_at,0), COALESCE(n.attempts,0)
 		FROM chat_messages m
 		JOIN assignments a ON a.id = m.assignment_id
 		JOIN games g ON g.id = a.game_id
+		LEFT JOIN chat_messages q ON q.id=m.reply_to_id AND q.assignment_id=a.id AND q.delivery_state='SENT'
+		LEFT JOIN notifications n ON n.idempotency_key='chat_'||a.id||'_'||m.id AND n.type='CHAT'
 		WHERE g.status IN ('ACTIVE','FINISHED') AND %s
-		ORDER BY m.created_at ASC LIMIT 50`
+			AND (m.sender_participant_id=? OR (m.recipient_participant_id=? AND m.delivery_state='SENT'))
+		ORDER BY m.created_at, m.id`
 	var cond string
 	switch side {
 	case SideFromSanta:
-		cond = "m.recipient_participant_id = ?"
+		cond = "a.receiver_id = ?"
 	case SideToRecipient:
-		cond = "m.sender_participant_id = ?"
+		cond = "a.giver_id = ?"
 	default:
 		return nil, fmt.Errorf("chat: unknown conversation side")
 	}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(query, cond), participantID)
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(query, cond), participantID, participantID, participantID)
 	if err != nil {
 		return nil, fmt.Errorf("chat: history: %w", err)
 	}
@@ -293,7 +303,7 @@ func (s *Service) History(ctx context.Context, tx repository.DBTX, participantID
 	for rows.Next() {
 		var h HistoryItem
 		var senderID int64
-		if err := rows.Scan(&h.ID, &h.Text, &senderID, &h.PhotoFileID); err != nil {
+		if err := rows.Scan(&h.ID, &h.Text, &senderID, &h.PhotoFileID, &h.ReplyText, &h.State, &h.NotificationID, &h.DueAt, &h.Attempts); err != nil {
 			return nil, err
 		}
 		if senderID == participantID {

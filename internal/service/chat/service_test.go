@@ -87,6 +87,9 @@ func TestSendToRecipientAndReply(t *testing.T) {
 		t.Errorf("payload leaks giver identity: %s", payload)
 	}
 	// B replies to that message.
+	if err := svc.MarkDelivered(ctx, d, msgID, true); err != nil {
+		t.Fatal(err)
+	}
 	tx, _ = d.BeginTx(ctx, nil)
 	if _, _, err := svc.Send(ctx, tx, b, "Обычно ношу L.", TargetSanta, "", 0, &msgID); err != nil {
 		t.Fatal(err)
@@ -187,6 +190,9 @@ func TestReplyToForeignConversationRejected(t *testing.T) {
 	msgID, _, _ := svc.Send(ctx, tx, a, "привет", TargetRecipient, "", 0, nil)
 	_ = tx.Commit()
 	// C must not reply to that conversation.
+	if err := svc.MarkDelivered(ctx, d, msgID, true); err != nil {
+		t.Fatal(err)
+	}
 	tx, _ = d.BeginTx(ctx, nil)
 	if _, _, err := svc.Send(ctx, tx, c, "перехват", TargetRecipient, "", 0, &msgID); err == nil {
 		t.Error("reply to foreign conversation must be rejected")
@@ -230,8 +236,19 @@ func TestHistory(t *testing.T) {
 	a, b, _ := seedCycle(t, d)
 	ctx := context.Background()
 	tx, _ := d.BeginTx(ctx, nil)
-	_, _, _ = svc.Send(ctx, tx, a, "первое", TargetRecipient, "", 0, nil)
-	_, _, _ = svc.Send(ctx, tx, a, "второе", TargetRecipient, "", 0, nil)
+	first, _, err := svc.Send(ctx, tx, a, "первое", TargetRecipient, "", 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := svc.Send(ctx, tx, a, "второе", TargetRecipient, "", 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{first, second} {
+		if err := svc.MarkDelivered(ctx, tx, id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_ = tx.Commit()
 	tx, _ = d.BeginTx(ctx, nil)
 	hist, err := svc.History(ctx, tx, b, SideFromSanta)
@@ -245,5 +262,46 @@ func TestHistory(t *testing.T) {
 		t.Errorf("hist[0] = %+v", hist[0])
 	}
 	_ = tx.Rollback()
-	_ = b
+}
+
+func TestConversationVisibility(t *testing.T) {
+	s, d := newChat(t)
+	a, b, c := seedCycle(t, d)
+	ctx := t.Context()
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	q, _, err := s.Send(ctx, tx, a, "вопрос", TargetRecipient, "", 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.History(ctx, tx, b, SideFromSanta); err != nil || len(got) != 0 {
+		t.Fatalf("pending visible: %v %v", got, err)
+	}
+	if _, _, err := s.Send(ctx, tx, b, "ответ", TargetSanta, "", 0, &q); err == nil {
+		t.Fatal("pending message accepted as a reply target")
+	}
+	if err := s.MarkDelivered(ctx, tx, q, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Send(ctx, tx, b, "ответ", TargetSanta, "pic", 0, &q); err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := s.Send(ctx, tx, c, "другой диалог", TargetSanta, "", 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkDelivered(ctx, tx, other, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.History(ctx, tx, b, SideFromSanta)
+	if err != nil || len(got) != 2 || got[0].Text != "вопрос" || got[1].Text != "ответ" || got[1].PhotoFileID != "pic" {
+		t.Fatalf("Santa thread: %v %v", got, err)
+	}
+	got, err = s.History(ctx, tx, b, SideToRecipient)
+	if err != nil || len(got) != 1 || got[0].Text != "другой диалог" {
+		t.Fatalf("recipient thread: %v %v", got, err)
+	}
 }

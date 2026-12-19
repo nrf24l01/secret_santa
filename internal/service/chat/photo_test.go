@@ -164,6 +164,9 @@ func TestReplyCarriesOriginalText(t *testing.T) {
 	}
 	_ = tx.Commit()
 	// B replies to that question.
+	if err := svc.MarkDelivered(ctx, d, origID, true); err != nil {
+		t.Fatal(err)
+	}
 	tx, _ = d.BeginTx(ctx, nil)
 	if _, _, err := svc.Send(ctx, tx, pids[1], "Обычно L", TargetSanta, "", 0, &origID); err != nil {
 		t.Fatal(err)

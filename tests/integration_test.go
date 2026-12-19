@@ -17,6 +17,7 @@ import (
 	"santa/internal/domain"
 	"santa/internal/telegram"
 	"santa/internal/telegram/handlers"
+	"santa/internal/worker"
 )
 
 // TestFullLifecycle exercises create → register → draw → chat → wish diff →
@@ -157,6 +158,21 @@ func TestFullLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Find the message's recipient chat and have them reply.
+	outbox := worker.NewOutbox(d2.DB, tg, func(_ context.Context, id string, data json.RawMessage) (string, error) {
+		return hub2.RenderPayload(id, data)
+	}, clk, nil)
+	outbox.SetOnDelivered(func(ctx context.Context, id int64, ok bool) {
+		if !ok {
+			t.Fatal("chat delivery failed")
+		}
+		if _, err := d2.ExecContext(ctx, `UPDATE chat_messages SET delivery_state='SENT' WHERE id=?`, id); err != nil {
+			t.Fatal(err)
+		}
+	})
+	clk.Advance(30 * time.Minute)
+	if err := outbox.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
 	var recipientTG int64
 	if err := d2.QueryRow(`
 		SELECT u.telegram_id FROM chat_messages m
