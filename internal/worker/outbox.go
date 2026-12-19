@@ -21,19 +21,20 @@ import (
 
 // Notification is one queued outbound message.
 type Notification struct {
-	ID             int64
-	GameID         int64
-	TelegramChatID int64
-	Type           string
-	TemplateID     string
-	Payload        json.RawMessage
-	Idempotency    string
-	StreamKey      string
-	Sequence       int64
-	ReplyRef       int64 // internal reference (e.g. chat_messages.id) for delivery state
-	Keyboard       telegram.InlineKeyboard
-	PhotoFileID    string // Telegram file ID when the notification carries an image
-	StatusMsgID    int64  // editable status line shown to the sender (chat)
+	ID              int64
+	GameID          int64
+	TelegramChatID  int64
+	Type            string
+	TemplateID      string
+	Payload         json.RawMessage
+	Idempotency     string
+	StreamKey       string
+	Sequence        int64
+	ReplyRef        int64 // internal reference (e.g. chat_messages.id) for delivery state
+	NextAttemptAtMs int64 // earliest send time; 0 = as soon as possible
+	Keyboard        telegram.InlineKeyboard
+	PhotoFileID     string // Telegram file ID when the notification carries an image
+	StatusMsgID     int64  // editable status line shown to the sender (chat)
 }
 
 // Sender delivers rendered messages and returns the Telegram message ID.
@@ -129,10 +130,11 @@ func Enqueue(ctx context.Context, tx Enqueuer, n Notification) (int64, error) {
 	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO notifications
-			(game_id, telegram_chat_id, type, template_id, payload, idempotency_key, stream_key, sequence, status, created_at, updated_at, keyboard, reply_ref, photo_file_id, status_msg_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?)
+			(game_id, telegram_chat_id, type, template_id, payload, idempotency_key, stream_key, sequence, status, created_at, updated_at, keyboard, reply_ref, photo_file_id, status_msg_id, next_attempt_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (idempotency_key) DO NOTHING`,
-		n.GameID, n.TelegramChatID, n.Type, n.TemplateID, string(n.Payload), n.Idempotency, n.StreamKey, n.Sequence, now, now, string(kbJSON), n.ReplyRef, n.PhotoFileID, n.StatusMsgID)
+		n.GameID, n.TelegramChatID, n.Type, n.TemplateID, string(n.Payload), n.Idempotency, n.StreamKey, n.Sequence,
+		now, now, string(kbJSON), n.ReplyRef, n.PhotoFileID, n.StatusMsgID, n.NextAttemptAtMs)
 	if err != nil {
 		return 0, fmt.Errorf("outbox: enqueue: %w", err)
 	}

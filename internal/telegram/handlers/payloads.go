@@ -64,7 +64,7 @@ func decodePayload(templateID string, payload json.RawMessage) (any, error) {
 		target = &messages.GameCancelledDTO{}
 	case "chat.history":
 		target = &messages.ChatHistoryDTO{}
-	case "chat.status_queued", "chat.status_sent", "chat.status_failed":
+	case "chat.status_queued", "chat.status_now", "chat.status_sent", "chat.status_failed":
 		// The stored chat payload carries Text + PhotoFileID; the status
 		// line echoes the text and marks the image.
 		var src struct {

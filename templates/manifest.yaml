@@ -79,6 +79,7 @@ templates:
   chat.incoming_from_santa: ru/chat/incoming_from_santa.tmpl
   chat.incoming_from_recipient: ru/chat/incoming_from_recipient.tmpl
   chat.status_queued: ru/chat/status_queued.tmpl
+  chat.status_now: ru/chat/status_now.tmpl
   superadmin.draw_blocked: ru/superadmin/draw_blocked.tmpl
   superadmin.feasible: ru/superadmin/feasible.tmpl
   superadmin.infeasible: ru/superadmin/infeasible.tmpl

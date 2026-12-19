@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"santa/internal/domain"
 	"santa/internal/messages"
@@ -15,6 +16,7 @@ import (
 	"santa/internal/service/chat"
 	"santa/internal/service/registration"
 	"santa/internal/session"
+	"santa/internal/telegram"
 	"santa/internal/worker"
 )
 
@@ -255,21 +257,53 @@ func parseChatSessionPayload(payload string) (replyID, promptMsgID int64, replyT
 // editChatStatus buffers an in-place edit of the prompt message into the
 // given status template. When the prompt is unknown a fresh status message
 // is sent instead.
-func (h *Hub) editChatStatus(ctx context.Context, env Envelope, promptMsgID int64, text string, hasPhoto bool, replyText string) error {
+func (h *Hub) editChatStatus(ctx context.Context, env Envelope, promptMsgID, notifID int64, text string, hasPhoto bool, replyText string, minutes int) error {
 	b := h.bundle.Get()
 	if b == nil {
 		return nil
 	}
-	html, err := b.Render("chat.status_queued", messages.ChatStatusDTO{Text: text, HasPhoto: hasPhoto, ReplyToText: replyText, HasReplyTo: replyText != ""})
+	html, err := b.Render("chat.status_queued", messages.ChatStatusDTO{
+		Text: text, HasPhoto: hasPhoto, ReplyToText: replyText, HasReplyTo: replyText != "",
+		Minutes: minutes, HasMinutes: minutes > 0,
+	})
 	if err != nil {
 		return nil
 	}
+	// Delivery-control buttons are tied to the notification; the sender
+	// manages the delay from their own private chat only.
+	kb := replyKeyboard(h.bundle.Get(), "chat_history")
+	if notifID != 0 {
+		kb = telegram.InlineKeyboard{
+			{{Text: "Отправить сейчас", Data: "chat:sendnow:" + itoa(notifID)}},
+			{{Text: "+1 час", Data: "chat:delay:" + itoa(notifID)}},
+			{telegram.Button{Text: b.Button("chat_history"), Data: "chat:history"}},
+		}
+	}
 	if promptMsgID != 0 {
-		h.pending = append(h.pending, Outbound{ChatID: env.ChatID, HTML: html, EditOf: promptMsgID})
+		h.pending = append(h.pending, Outbound{ChatID: env.ChatID, HTML: html, KB: kb, EditOf: promptMsgID})
 		return nil
 	}
-	h.pending = append(h.pending, Outbound{ChatID: env.ChatID, HTML: html})
+	h.pending = append(h.pending, Outbound{ChatID: env.ChatID, HTML: html, KB: kb})
 	return nil
+}
+
+// pendingMinutes returns the remaining send-window size in whole minutes
+// for a pending chat notification (0 when unknown/already due).
+func (h *Hub) pendingMinutes(ctx context.Context, tx repository.DBTX, notifID int64) int {
+	var at int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(next_attempt_at,0) FROM notifications WHERE id=? AND status='PENDING' AND type='CHAT'`,
+		notifID).Scan(&at); err != nil || at == 0 {
+		return 0
+	}
+	remaining := time.UnixMilli(at).Sub(h.clk.Now())
+	if os.Getenv("SANTA_DEBUG_MIN") != "" {
+		println("DEBUG pendingMinutes at=", at, "now=", h.clk.Now().UnixMilli(), "remaining_min=", int(remaining/time.Minute))
+	}
+	if remaining <= 0 {
+		return 0
+	}
+	return int(remaining / time.Minute)
 }
 
 // sendChat consumes chat free text and routes it anonymously.
@@ -299,13 +333,14 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 	if env.PhotoFileID != "" && env.Caption != "" {
 		text = env.Caption // photo captions arrive as Caption, not Text
 	}
-	msgID, err := h.chatSvc.Send(ctx, tx, p.id, text, target, env.PhotoFileID, promptMsgID, replyTo)
+	msgID, notifID, err := h.chatSvc.Send(ctx, tx, p.id, text, target, env.PhotoFileID, promptMsgID, replyTo)
 	if err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = msgID
 	_ = session.ClearTxf(ctx, tx, userID)
-	return h.editChatStatus(ctx, env, promptMsgID, text, env.PhotoFileID != "", "")
+	minutes := h.pendingMinutes(ctx, tx, notifID)
+	return h.editChatStatus(ctx, env, promptMsgID, notifID, text, env.PhotoFileID != "", "", minutes)
 }
 
 // sendChatReply consumes reply free text bound to a message reference.
@@ -332,11 +367,14 @@ func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelop
 	if env.PhotoFileID != "" && env.Caption != "" {
 		text = env.Caption
 	}
-	if _, err := h.chatSvc.Send(ctx, tx, p.id, text, chat.TargetSanta, env.PhotoFileID, promptMsgID, &replyID); err != nil {
+	var notifID int64
+	_, notifID, err = h.chatSvc.Send(ctx, tx, p.id, text, chat.TargetSanta, env.PhotoFileID, promptMsgID, &replyID)
+	if err != nil {
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
-	return h.editChatStatus(ctx, env, promptMsgID, text, env.PhotoFileID != "", replyText)
+	minutes := h.pendingMinutes(ctx, tx, notifID)
+	return h.editChatStatus(ctx, env, promptMsgID, notifID, text, env.PhotoFileID != "", replyText, minutes)
 }
 
 // showHistory renders the conversation history (both channels, sorted).

@@ -47,7 +47,7 @@ func TestPhotoMessageRoundTrip(t *testing.T) {
 
 	// A sends a photo with a caption to their recipient B.
 	tx, _ := d.BeginTx(ctx, nil)
-	msgID, err := svc.Send(ctx, tx, pids[0], "Вот что я думаю", TargetRecipient, "AgACAgIAAx-photo-id", 0, nil)
+	msgID, _, err := svc.Send(ctx, tx, pids[0], "Вот что я думаю", TargetRecipient, "AgACAgIAAx-photo-id", 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestPhotoOnlyMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx, _ := d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, pids[0], "", TargetRecipient, "AgAC-photo-only", 0, nil); err != nil {
+	if _, _, err := svc.Send(ctx, tx, pids[0], "", TargetRecipient, "AgAC-photo-only", 0, nil); err != nil {
 		t.Fatalf("photo-only message must be accepted: %v", err)
 	}
 	_ = tx.Commit()
@@ -158,14 +158,14 @@ func TestReplyCarriesOriginalText(t *testing.T) {
 	}
 	// A sends the "question" to B.
 	tx, _ := d.BeginTx(ctx, nil)
-	origID, err := svc.Send(ctx, tx, pids[0], "Какой размер тебе нужен?", TargetRecipient, "", 0, nil)
+	origID, _, err := svc.Send(ctx, tx, pids[0], "Какой размер тебе нужен?", TargetRecipient, "", 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = tx.Commit()
 	// B replies to that question.
 	tx, _ = d.BeginTx(ctx, nil)
-	if _, err := svc.Send(ctx, tx, pids[1], "Обычно L", TargetSanta, "", 0, &origID); err != nil {
+	if _, _, err := svc.Send(ctx, tx, pids[1], "Обычно L", TargetSanta, "", 0, &origID); err != nil {
 		t.Fatal(err)
 	}
 	_ = tx.Commit()

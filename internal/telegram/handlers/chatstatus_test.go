@@ -107,7 +107,7 @@ func TestChatStatusEditFlow(t *testing.T) {
 	defer rec.mu.Unlock()
 	foundEdit := false
 	for _, e := range rec.edits {
-		if strings.Contains(e, "Отправляем ваше сообщение") && strings.Contains(e, "привет") {
+		if strings.Contains(e, "Отправим ваше сообщение") && strings.Contains(e, "привет") && strings.Contains(e, "минут") {
 			foundEdit = true
 		}
 	}

@@ -8,7 +8,7 @@ var requiredTemplateIDs = []string{
 	"game.deadline_changed", "game.closed", "game.finished_notice", "game.cancelled_notice",
 	"wishlist.current", "wishlist.changed", "wishlist.added", "wishlist.removed", "wishlist.resync",
 	"chat.compose", "chat.incoming_from_santa", "chat.incoming_from_recipient",
-	"chat.status_queued", "chat.status_sent", "chat.status_failed", "chat.history",
+	"chat.status_queued", "chat.status_now", "chat.status_sent", "chat.status_failed", "chat.history",
 	"admin.participant_joined", "admin.participant_rejoined", "admin.participant_left",
 	"admin.draw_result", "admin.broadcast",
 	"superadmin.draw_blocked", "superadmin.feasible", "superadmin.infeasible", "superadmin.search_limit",
@@ -128,7 +128,11 @@ func registryFixtures() map[string][]any {
 			ChatHistoryDTO{},
 			ChatHistoryDTO{Messages: []ChatHistoryItem{{Direction: "to", Text: "Привет"}, {Direction: "from", Text: "", Photo: true}}},
 		},
-		"chat.status_queued": {ChatStatusDTO{}},
+		"chat.status_now": {ChatStatusDTO{}},
+		"chat.status_queued": {
+			ChatStatusDTO{},
+			ChatStatusDTO{Text: "Привет", Minutes: 25, HasMinutes: true, HasPhoto: true, ReplyToText: "вопрос", HasReplyTo: true},
+		},
 		"chat.status_sent":   {ChatStatusDTO{Text: "Привет"}},
 		"chat.status_failed": {ChatStatusDTO{Text: "Привет", HasPhoto: true}},
 		"game.deadline_changed": {

@@ -111,6 +111,8 @@ type ChatStatusDTO struct {
 	HasPhoto    bool
 	ReplyToText string
 	HasReplyTo  bool
+	Minutes     int // upper bound of the send window; 0 = sending now
+	HasMinutes  bool
 }
 
 // ChatIncomingDTO renders an incoming anonymous message. The sender DTO

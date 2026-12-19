@@ -3,10 +3,12 @@ package chat
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"strings"
 	"time"
 
@@ -26,6 +28,14 @@ const RateLimit = 10
 
 // RateWindow is the rolling rate-limit window.
 const RateWindow = 60 * time.Second
+
+// Send delay bounds (default 15–30 min): a randomized delay decouples the
+// sender's "online now" from the recipient's notification time, preventing
+// timing-based deanonymization (spec section 9.2 spirit).
+const (
+	MinSendDelay = 15 * time.Minute
+	MaxSendDelay = 30 * time.Minute
+)
 
 // Side selects a conversation channel for history.
 type Side string
@@ -58,26 +68,47 @@ type Service struct {
 	db  *sql.DB
 	clk clock.Clock
 	log *slog.Logger
+	// randIntn returns a non-negative random number < n; injectable for
+	// deterministic tests.
+	randIntn func(n int) int
 }
 
-// NewService builds the chat service.
+// NewService builds the chat service with crypto/rand-backed randomness.
 func NewService(d *sql.DB, clk clock.Clock, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{db: d, clk: clk, log: log}
+	return &Service{db: d, clk: clk, log: log, randIntn: defaultRandIntn}
+}
+
+// SetDelayRandomizer overrides the random source (tests).
+func (s *Service) SetDelayRandomizer(fn func(n int) int) { s.randIntn = fn }
+
+// defaultRandIntn is the production random source.
+func defaultRandIntn(n int) int {
+	big, err := cryptorand.Int(cryptorand.Reader, big.NewInt(int64(n)))
+	if err != nil {
+		return 0
+	}
+	return int(big.Int64())
+}
+
+// sendDelay draws a randomized delay in [MinSendDelay, MaxSendDelay).
+func (s *Service) sendDelay() time.Duration {
+	span := int((MaxSendDelay - MinSendDelay) / time.Millisecond)
+	return MinSendDelay + time.Duration(s.randIntn(span))*time.Millisecond
 }
 
 // Send routes one anonymous message through the sender's assignment.
 // replyTo may be nil (fresh message) or an internal message ID the actor
 // received in the same conversation. photoFileID is an optional Telegram
 // file ID of the image to attach (empty = text-only message).
-func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipantID int64, text string, target Target, photoFileID string, statusMsgRef int64, replyTo *int64) (int64, error) {
+func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipantID int64, text string, target Target, photoFileID string, statusMsgRef int64, replyTo *int64) (int64, int64, error) {
 	if len([]rune(text)) > MaxLength {
-		return 0, fmt.Errorf("chat: message exceeds %d characters", MaxLength)
+		return 0, 0, fmt.Errorf("chat: message exceeds %d characters", MaxLength)
 	}
 	if strings.TrimSpace(text) == "" && photoFileID == "" {
-		return 0, fmt.Errorf("chat: message must not be empty")
+		return 0, 0, fmt.Errorf("chat: message must not be empty")
 	}
 	// Rate limit across both channels, atomically (indexed timestamp scan).
 	windowStart := s.clk.Now().Add(-RateWindow).UnixMilli()
@@ -85,14 +116,14 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM chat_messages
 		WHERE sender_participant_id=? AND created_at > ?`, senderParticipantID, windowStart).Scan(&sent); err != nil {
-		return 0, fmt.Errorf("chat: rate check: %w", err)
+		return 0, 0, fmt.Errorf("chat: rate check: %w", err)
 	}
 	if sent >= RateLimit {
 		// Actor-only metadata: no counterpart information (spec section 16.2).
 		var rateActor int64
 		_ = tx.QueryRowContext(ctx, `SELECT u.telegram_id FROM participants p JOIN users u ON u.id=p.user_id WHERE p.id=?`, senderParticipantID).Scan(&rateActor)
 		s.log.Warn("chat.rate_limited", logx.Event("chat.rate_limited"), logx.Component("chat"), slog.Int64("actor", rateActor))
-		return 0, fmt.Errorf("chat: rate limit reached, try again later")
+		return 0, 0, fmt.Errorf("chat: rate limit reached, try again later")
 	}
 	// Resolve the conversation and counterpart from the assignment.
 	var assignmentID, counterpartID int64
@@ -106,7 +137,7 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 			WHERE m.id=? AND m.recipient_participant_id=? AND g.status='ACTIVE'`,
 			*replyTo, senderParticipantID).Scan(&assignmentID, &counterpartID)
 		if err != nil {
-			return 0, fmt.Errorf("chat: reply reference is not available to you")
+			return 0, 0, fmt.Errorf("chat: reply reference is not available to you")
 		}
 	} else {
 		var q string
@@ -122,7 +153,7 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 		}
 		err := tx.QueryRowContext(ctx, q, senderParticipantID).Scan(&assignmentID, &counterpartID)
 		if err != nil {
-			return 0, fmt.Errorf("chat: no active assignment")
+			return 0, 0, fmt.Errorf("chat: no active assignment")
 		}
 	}
 	// The game must still be active and before the gift deadline.
@@ -131,23 +162,23 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	if err := tx.QueryRowContext(ctx, `
 		SELECT g.status, COALESCE(g.gift_deadline,0), g.id FROM assignments a JOIN games g ON g.id=a.game_id WHERE a.id=?`,
 		assignmentID).Scan(&status, &giftDeadline, &gameID); err != nil {
-		return 0, fmt.Errorf("chat: assignment: %w", err)
+		return 0, 0, fmt.Errorf("chat: assignment: %w", err)
 	}
 	if domain.GameStatus(status) != domain.StatusActive {
-		return 0, fmt.Errorf("chat: messaging is only available in an active game")
+		return 0, 0, fmt.Errorf("chat: messaging is only available in an active game")
 	}
 	if giftDeadline != 0 && s.clk.Now().UnixMilli() >= giftDeadline {
-		return 0, fmt.Errorf("chat: the gift deadline has passed")
+		return 0, 0, fmt.Errorf("chat: the gift deadline has passed")
 	}
 	// Endpoints must be distinct participants of the same assignment.
 	if counterpartID == senderParticipantID {
-		return 0, fmt.Errorf("chat: invalid conversation")
+		return 0, 0, fmt.Errorf("chat: invalid conversation")
 	}
 	var n int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM assignments WHERE id=? AND ((giver_id=? AND receiver_id=?) OR (giver_id=? AND receiver_id=?))`,
 		assignmentID, senderParticipantID, counterpartID, counterpartID, senderParticipantID).Scan(&n); err != nil || n == 0 {
-		return 0, fmt.Errorf("chat: conversation endpoints mismatch")
+		return 0, 0, fmt.Errorf("chat: conversation endpoints mismatch")
 	}
 	// Resolved original text for replies (echoed in the sender's status
 	// line: "we are answering this question").
@@ -155,7 +186,7 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	if replyTo != nil {
 		var hasPhoto string
 		if err := tx.QueryRowContext(ctx, `SELECT content, COALESCE(photo_file_id,'') FROM chat_messages WHERE id=?`, *replyTo).Scan(&replyText, &hasPhoto); err != nil {
-			return 0, fmt.Errorf("chat: reply reference is not available to you")
+			return 0, 0, fmt.Errorf("chat: reply reference is not available to you")
 		}
 		if hasPhoto != "" {
 			replyText = strings.TrimSpace(replyText)
@@ -172,7 +203,7 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
 		assignmentID, senderParticipantID, counterpartID, replyTo, text, photoFileID, now)
 	if err != nil {
-		return 0, fmt.Errorf("chat: save: %w", err)
+		return 0, 0, fmt.Errorf("chat: save: %w", err)
 	}
 	msgID, _ := res.LastInsertId()
 	// Sender DTO carries the display name only.
@@ -202,25 +233,37 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	if err := tx.QueryRowContext(ctx, `
 		SELECT u.telegram_id FROM participants p JOIN users u ON u.id=p.user_id WHERE p.id=?`,
 		counterpartID).Scan(&counterpartChat); err != nil {
-		return 0, fmt.Errorf("chat: counterpart: %w", err)
+		return 0, 0, fmt.Errorf("chat: counterpart: %w", err)
 	}
 	payloadJSON, _ := json.Marshal(payload)
 	streamKey := fmt.Sprintf("chat_%d", assignmentID)
 	var maxSeq sql.NullInt64
 	_ = tx.QueryRowContext(ctx, `SELECT MAX(sequence) FROM notifications WHERE stream_key=?`, streamKey).Scan(&maxSeq)
 	kb := worker.KB([]telegram.Button{{Text: "Ответить", Data: fmt.Sprintf("chat:reply:%d", msgID)}})
-	if _, err := worker.Enqueue(ctx, tx, worker.Notification{
-		GameID: gameID, TelegramChatID: counterpartChat, Type: "CHAT", TemplateID: templateID,
-		Payload: payloadJSON, Idempotency: fmt.Sprintf("chat_%d_%d", assignmentID, msgID),
-		StreamKey: streamKey, Sequence: maxSeq.Int64 + 1,
-		ReplyRef:    msgID,
-		Keyboard:    kb,
-		PhotoFileID: photoFileID,
-	}); err != nil {
-		return 0, fmt.Errorf("chat: enqueue: %w", err)
+	// Randomized send delay decouples the sender's online time from the
+	// recipient's notification time (anti-deanonymization).
+	delay := s.sendDelay()
+	nextAttempt := s.clk.Now().Add(delay).UnixMilli()
+	notifID, err := worker.Enqueue(ctx, tx, worker.Notification{
+		GameID:          gameID,
+		TelegramChatID:  counterpartChat,
+		Type:            "CHAT",
+		TemplateID:      templateID,
+		Payload:         payloadJSON,
+		Idempotency:     fmt.Sprintf("chat_%d_%d", assignmentID, msgID),
+		StreamKey:       streamKey,
+		Sequence:        maxSeq.Int64 + 1,
+		ReplyRef:        msgID,
+		Keyboard:        kb,
+		PhotoFileID:     photoFileID,
+		NextAttemptAtMs: nextAttempt,
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("chat: enqueue: %w", err)
 	}
-	s.log.Debug("chat.queued", logx.Event("chat.queued"), logx.Component("chat"), slog.Int64("actor", senderTG))
-	return msgID, nil
+	s.log.Debug("chat.queued", logx.Event("chat.queued"), logx.Component("chat"),
+		slog.Int64("actor", senderTG), slog.Int64("delay_ms", delay.Milliseconds()))
+	return msgID, notifID, nil
 }
 
 // History returns one conversation channel chronologically.

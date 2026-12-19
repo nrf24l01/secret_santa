@@ -111,6 +111,28 @@ func (h *Hub) callback(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return h.startChatCompose(ctx, tx, env, userID, true)
 	case data == "chat:history":
 		return h.showHistory(ctx, tx, env, userID)
+	case strings.HasPrefix(data, "chat:sendnow:") || strings.HasPrefix(data, "chat:delay:"):
+		notifID := atoi64(strings.SplitN(data, ":", 3)[2])
+		// Only the sender controls the delivery: the notification must be a
+		// pending chat message addressed to this private chat.
+		var chatID int64
+		if err := tx.QueryRowContext(ctx, `
+			SELECT telegram_chat_id FROM notifications WHERE id=? AND type='CHAT' AND status='PENDING'`,
+			notifID).Scan(&chatID); err != nil || chatID != env.ChatID {
+			return h.RenderText(ctx, env.ChatID, "Сообщения больше не в очереди.", nil)
+		}
+		if strings.HasPrefix(data, "chat:sendnow:") {
+			if _, err := tx.ExecContext(ctx, `UPDATE notifications SET next_attempt_at=NULL WHERE id=?`, notifID); err != nil {
+				return err
+			}
+			return h.RenderText(ctx, env.ChatID, "Отправим ваше сообщение сейчас.", nil)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE notifications SET next_attempt_at = COALESCE(next_attempt_at, ?) + 3600000 WHERE id=?`,
+			h.clk.Now().UnixMilli(), notifID); err != nil {
+			return err
+		}
+		return h.RenderText(ctx, env.ChatID, "Отправка отложена на час.", replyKeyboard(h.bundle.Get(), "chat_history"))
 	case strings.HasPrefix(data, "chat:reply:"):
 		replyID := atoi64(strings.TrimPrefix(data, "chat:reply:"))
 		g, gerr := h.currentGame(ctx, tx)
