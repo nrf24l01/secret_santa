@@ -7,6 +7,14 @@ buttons:
   chat_santa: "Написать Тайному Санте"
   chat_reply: "Ответить"
   chat_history: "Переписки"
+  chat_more: "Написать ещё"
+  chat_older: "Раньше"
+  chat_newer: "Позже"
+  chat_latest: "К последним сообщениям"
+  chat_sendnow: "Отправить сейчас"
+  chat_delay: "Отложить на час"
+  chat_earlier: "На час раньше"
+  chat_next: "Другое сообщение в очереди"
   my_wishes: "Мои пожелания"
   edit_wishes: "Изменить пожелания"
   recipient_wishes: "Пожелания получателя"
@@ -68,7 +76,6 @@ templates:
   wishlist.added: ru/wishlist/added.tmpl
   wishlist.removed: ru/wishlist/removed.tmpl
   wishlist.resync: ru/wishlist/resync.tmpl
-  chat.compose: ru/chat/compose.tmpl
   chat.history: ru/chat/history.tmpl
   util.date: ru/util/date.tmpl
   admin.participant_joined: ru/admin/participant_joined.tmpl
@@ -78,11 +85,7 @@ templates:
   admin.participant_left: ru/admin/participant_left.tmpl
   chat.incoming_from_santa: ru/chat/incoming_from_santa.tmpl
   chat.incoming_from_recipient: ru/chat/incoming_from_recipient.tmpl
-  chat.status_queued: ru/chat/status_queued.tmpl
-  chat.status_now: ru/chat/status_now.tmpl
   superadmin.draw_blocked: ru/superadmin/draw_blocked.tmpl
   superadmin.feasible: ru/superadmin/feasible.tmpl
   superadmin.infeasible: ru/superadmin/infeasible.tmpl
   superadmin.search_limit: ru/superadmin/search_limit.tmpl
-  chat.status_sent: ru/chat/status_sent.tmpl
-  chat.status_failed: ru/chat/status_failed.tmpl

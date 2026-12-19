@@ -161,14 +161,7 @@ func TestFullLifecycle(t *testing.T) {
 	outbox := worker.NewOutbox(d2.DB, tg, func(_ context.Context, id string, data json.RawMessage) (string, error) {
 		return hub2.RenderPayload(id, data)
 	}, clk, nil)
-	outbox.SetOnDelivered(func(ctx context.Context, id int64, ok bool) {
-		if !ok {
-			t.Fatal("chat delivery failed")
-		}
-		if _, err := d2.ExecContext(ctx, `UPDATE chat_messages SET delivery_state='SENT' WHERE id=?`, id); err != nil {
-			t.Fatal(err)
-		}
-	})
+	outbox.SetOnDelivered(hub2.ChatDelivered)
 	clk.Advance(30 * time.Minute)
 	if err := outbox.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)

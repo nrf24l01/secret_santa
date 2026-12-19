@@ -1,9 +1,59 @@
 package db
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
+
+	"github.com/pressly/goose/v3"
+	"santa/migrations"
 )
+
+func TestUpgradeActiveGameFromV4(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "live.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	provider, err := goose.NewProvider(goose.DialectSQLite3, old, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(t.Context(), 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`
+		INSERT INTO games(id,title,status,timezone,gift_deadline,created_at,updated_at) VALUES(1,'Игра','ACTIVE','UTC',1999999999999,1,1);
+		INSERT INTO users(id,telegram_id,display_name,created_at,updated_at) VALUES(1,21,'А',1,1),(2,22,'Б',1,1),(3,23,'В',1,1);
+		INSERT INTO participants(id,game_id,user_id,status,updated_at) VALUES(1,1,1,'REGISTERED',1),(2,1,2,'REGISTERED',1),(3,1,3,'REGISTERED',1);
+		INSERT INTO assignments(id,game_id,giver_id,receiver_id,created_at) VALUES(1,1,1,2,1),(2,1,2,3,1),(3,1,3,1,1);
+		INSERT INTO chat_messages(id,assignment_id,sender_participant_id,recipient_participant_id,content,created_at) VALUES(1,1,1,2,'сообщение',1);
+		INSERT INTO notifications(game_id,telegram_chat_id,type,template_id,payload,idempotency_key,reply_ref,next_attempt_at,created_at,updated_at)
+			VALUES(1,22,'CHAT','chat.incoming_from_santa','{}','chat_1_1',1,1999999999000,1,1);
+		INSERT INTO user_sessions(user_id,game_id,state,payload,expires_at,updated_at) VALUES(1,1,'AWAITING_CHAT_TO_SANTA','0|852',1999999999000,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, query := range []string{
+		`SELECT (SELECT COUNT(*) FROM participant_panels)=0`,
+		`SELECT COUNT(*)=3 FROM assignments a JOIN games g ON a.game_id=g.id WHERE g.status='ACTIVE' AND a.receiver_id=a.giver_id%3+1`,
+		`SELECT COUNT(*)=1 FROM notifications n JOIN chat_messages m ON n.reply_ref=m.id WHERE m.content='сообщение' AND n.status='PENDING' AND n.next_attempt_at=1999999999000`,
+		`SELECT COUNT(*)=1 FROM user_sessions WHERE payload='0|852'`,
+	} {
+		var ok bool
+		if err := d.QueryRow(query).Scan(&ok); err != nil || !ok {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+}
 
 func openTemp(t *testing.T) *DB {
 	t.Helper()

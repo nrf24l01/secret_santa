@@ -1,4 +1,18 @@
-Переписка
+{{ if .Picker }}<b>Переписки</b>
 
-{{ range .Messages }}{{ if eq .Direction "to" }}&gt; {{ else }}&lt; {{ end }}{{ if .Photo }}[изображение] {{ end }}{{ escape .Text }}
+С кем хочешь поговорить?{{ else }}<b>Переписка с {{ if .ToSanta }}Сантой{{ else }}получателем · {{ escape .RecipientName }}{{ end }}</b>{{ if gt .Pages 1 }}  {{ .Page }}/{{ .Pages }}{{ end }}
+{{ range .Messages }}
+<b>{{ if eq .Direction "to" }}Ты{{ else if $.ToSanta }}Санта{{ else }}{{ escape $.RecipientName }}{{ end }}</b>{{ if .ReplyText }}
+<i>В ответ на: «{{ escape .ReplyText }}»</i>{{ end }}
+{{ if .Photo }}Фото{{ if .Text }} · {{ end }}{{ end }}{{ escape .Text }}{{ if eq .State "PENDING" }}  <i>· в очереди</i>{{ else if eq .State "FAILED" }}  <i>· не отправлено</i>{{ end }}
+{{ else }}
+Здесь пока нет сообщений.
 {{ end }}
+{{ if .Issue }}{{ if eq .Issue "expired" }}Сообщение не отправлено. Нажми «Написать ещё» и пришли его снова.{{ else if eq .Issue "length" }}Сократи сообщение до 2000 символов.{{ else if eq .Issue "rate" }}Слишком много сообщений. Попробуй через минуту.{{ else if eq .Issue "deadline" }}Так поздно уже не получится: игра закончится раньше.{{ else }}Пришли текст или фото с подписью.{{ end }}
+{{ end }}{{ if .ReplyText }}<i>В ответ на: «{{ escape .ReplyText }}»</i>
+{{ end }}{{ if .FocusText }}<i>Для сообщения «{{ escape .FocusText }}»</i>
+{{ end }}{{ if eq .Status "PENDING" }}<b>Отправка: {{ date .DueAt .Timezone }}</b>
+<i>Задержка помогает сохранить анонимность.</i>{{ else if eq .Status "PROCESSING" }}Отправляю…{{ else if eq .Status "RETRY" }}Повторю отправку автоматически.{{ else if eq .Status "SENT" }}<i>Отправлено.</i>{{ else if eq .Status "FAILED" }}Не удалось отправить. Попробуй написать ещё раз.{{ end }}{{ if .Writing }}{{ if .Status }}
+
+{{ end }}Напиши сообщение или пришли фото.{{ if not .Messages }}
+По умолчанию отправлю через 15–30 минут.{{ end }}{{ end }}{{ end }}

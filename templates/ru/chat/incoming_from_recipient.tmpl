@@ -1,3 +1,4 @@
-<b>Сообщение от {{ escape .SenderName }}</b>
+<b>Получатель · {{ escape .SenderName }}</b>
 
-{{ if .Text }}{{ escape .Text }}{{ end }}
+{{ if .ReplyToText }}<i>В ответ на: «{{ escape .ReplyToText }}»</i>
+{{ end }}{{ if .Text }}{{ escape .Text }}{{ end }}

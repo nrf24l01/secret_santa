@@ -6,18 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
-	"time"
 
 	"santa/internal/domain"
 	"santa/internal/messages"
 	"santa/internal/repository"
-	"santa/internal/service/chat"
 	"santa/internal/service/registration"
 	"santa/internal/service/wishlist"
 	"santa/internal/session"
-	"santa/internal/telegram"
 	"santa/internal/worker"
 )
 
@@ -246,28 +242,6 @@ func (h *Hub) showRecipient(ctx context.Context, tx repository.DBTX, env Envelop
 	return h.Render(ctx, env.ChatID, "game.assignment", dto, replyKeyboard(h.bundle.Get(), "chat_recipient", "back"))
 }
 
-// startChatCompose opens an anonymous chat input session.
-func (h *Hub) startChatCompose(ctx context.Context, tx repository.DBTX, env Envelope, userID int64, toSanta bool) error {
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		return h.Render(ctx, env.ChatID, "user.no_game", messages.NoGameDTO{}, nil)
-	}
-	p, found := h.participant(ctx, tx, userID, g.ID)
-	if !found || p.recipientID == 0 {
-		return h.Render(ctx, env.ChatID, "game.waiting", messages.WaitingDTO{Title: g.Title}, nil)
-	}
-	state := sessionAwaitingChatRecipient
-	dto := messages.ChatComposeDTO{RecipientName: p.recipientName}
-	if toSanta {
-		state = sessionAwaitingChatSanta
-		dto.ToSanta = true
-	}
-	if err := h.sessions.SetTxf(ctx, tx, userID, state, "0|0", g.ID); err != nil {
-		return err
-	}
-	return h.RenderPrompt(ctx, env.ChatID, userID, "chat.compose", dto, replyKeyboard(h.bundle.Get(), "chat_history", "cancel"))
-}
-
 // parseChatSessionPayload decodes "<replyID>|<promptMsgID>|<replyText>"
 // (shorter legacy forms accepted; replyText may be empty).
 func parseChatSessionPayload(payload string) (replyID, promptMsgID int64, replyText string) {
@@ -283,155 +257,6 @@ func parseChatSessionPayload(payload string) (replyID, promptMsgID int64, replyT
 		replyText = parts[2]
 	}
 	return replyID, promptMsgID, replyText
-}
-
-// editChatStatus buffers an in-place edit of the prompt message into the
-// given status template. When the prompt is unknown a fresh status message
-// is sent instead.
-func (h *Hub) editChatStatus(ctx context.Context, env Envelope, promptMsgID, notifID int64, text string, hasPhoto bool, replyText string, minutes int) error {
-	b := h.bundle.Get()
-	if b == nil {
-		return nil
-	}
-	html, err := b.Render("chat.status_queued", messages.ChatStatusDTO{
-		Text: text, HasPhoto: hasPhoto, ReplyToText: replyText, HasReplyTo: replyText != "",
-		Minutes: minutes, HasMinutes: minutes > 0,
-	})
-	if err != nil {
-		return nil
-	}
-	// Delivery-control buttons are tied to the notification; the sender
-	// manages the delay from their own private chat only.
-	kb := replyKeyboard(h.bundle.Get(), "chat_history")
-	if notifID != 0 {
-		kb = telegram.InlineKeyboard{
-			{{Text: "Отправить сейчас", Data: "chat:sendnow:" + itoa(notifID)}},
-			{{Text: "+1 час", Data: "chat:delay:" + itoa(notifID)}},
-			{telegram.Button{Text: b.Button("chat_history"), Data: "chat:history"}},
-		}
-	}
-	if promptMsgID != 0 {
-		h.pending = append(h.pending, Outbound{ChatID: env.ChatID, HTML: html, KB: kb, EditOf: promptMsgID})
-		return nil
-	}
-	h.pending = append(h.pending, Outbound{ChatID: env.ChatID, HTML: html, KB: kb})
-	return nil
-}
-
-// pendingMinutes returns the remaining send-window size in whole minutes
-// for a pending chat notification (0 when unknown/already due).
-func (h *Hub) pendingMinutes(ctx context.Context, tx repository.DBTX, notifID int64) int {
-	var at int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(next_attempt_at,0) FROM notifications WHERE id=? AND status='PENDING' AND type='CHAT'`,
-		notifID).Scan(&at); err != nil || at == 0 {
-		return 0
-	}
-	remaining := time.UnixMilli(at).Sub(h.clk.Now())
-	if os.Getenv("SANTA_DEBUG_MIN") != "" {
-		println("DEBUG pendingMinutes at=", at, "now=", h.clk.Now().UnixMilli(), "remaining_min=", int(remaining/time.Minute))
-	}
-	if remaining <= 0 {
-		return 0
-	}
-	return int(remaining / time.Minute)
-}
-
-// sendChat consumes chat free text and routes it anonymously.
-func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, userID int64, toSanta bool) error {
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		_ = session.ClearTxf(ctx, tx, userID)
-		return nil
-	}
-	p, found := h.participant(ctx, tx, userID, g.ID)
-	if !found {
-		_ = session.ClearTxf(ctx, tx, userID)
-		return nil
-	}
-	sess, serr := h.sessions.GetTx(ctx, tx, userID)
-	if serr != nil {
-		return nil
-	}
-	sessionPayload := sess.Payload
-	_, promptMsgID, _ := parseChatSessionPayload(sessionPayload)
-	var replyTo *int64
-	target := chat.TargetRecipient
-	if toSanta {
-		target = chat.TargetSanta
-	}
-	text := env.Text
-	if env.PhotoFileID != "" && env.Caption != "" {
-		text = env.Caption // photo captions arrive as Caption, not Text
-	}
-	msgID, notifID, err := h.chatSvc.Send(ctx, tx, p.id, text, target, env.PhotoFileID, promptMsgID, replyTo)
-	if err != nil {
-		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
-	}
-	_ = msgID
-	_ = session.ClearTxf(ctx, tx, userID)
-	minutes := h.pendingMinutes(ctx, tx, notifID)
-	return h.editChatStatus(ctx, env, promptMsgID, notifID, text, env.PhotoFileID != "", "", minutes)
-}
-
-// sendChatReply consumes reply free text bound to a message reference.
-func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		_ = session.ClearTxf(ctx, tx, userID)
-		return nil
-	}
-	p, found := h.participant(ctx, tx, userID, g.ID)
-	if !found {
-		_ = session.ClearTxf(ctx, tx, userID)
-		return nil
-	}
-	sess, serr := h.sessions.GetTx(ctx, tx, userID)
-	if serr != nil {
-		return nil
-	}
-	replyID, promptMsgID, replyText := parseChatSessionPayload(sess.Payload)
-	if replyID == 0 {
-		return nil
-	}
-	text := env.Text
-	if env.PhotoFileID != "" && env.Caption != "" {
-		text = env.Caption
-	}
-	var notifID int64
-	_, notifID, err = h.chatSvc.Send(ctx, tx, p.id, text, chat.TargetSanta, env.PhotoFileID, promptMsgID, &replyID)
-	if err != nil {
-		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
-	}
-	_ = session.ClearTxf(ctx, tx, userID)
-	minutes := h.pendingMinutes(ctx, tx, notifID)
-	return h.editChatStatus(ctx, env, promptMsgID, notifID, text, env.PhotoFileID != "", replyText, minutes)
-}
-
-// showHistory renders the conversation history (both channels, sorted).
-func (h *Hub) showHistory(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
-	g, err := h.currentGame(ctx, tx)
-	if err != nil {
-		return nil
-	}
-	p, found := h.participant(ctx, tx, userID, g.ID)
-	if !found {
-		return nil
-	}
-	fromSanta, _ := h.chatSvc.History(ctx, tx, p.id, chat.SideFromSanta)
-	toRecipient, _ := h.chatSvc.History(ctx, tx, p.id, chat.SideToRecipient)
-	all := append(fromSanta, toRecipient...)
-	sort.Slice(all, func(i, j int) bool { return all[i].ID < all[j].ID })
-	dto := messages.ChatHistoryDTO{Messages: historyDTO(all)}
-	return h.Render(ctx, env.ChatID, "chat.history", dto, replyKeyboard(h.bundle.Get(), "main_menu"))
-}
-
-func historyDTO(items []chat.HistoryItem) []messages.ChatHistoryItem {
-	out := make([]messages.ChatHistoryItem, 0, len(items))
-	for _, it := range items {
-		out = append(out, messages.ChatHistoryItem{Direction: it.Direction, Text: it.Text, Photo: it.PhotoFileID != ""})
-	}
-	return out
 }
 
 // showStatus renders game status for participants.

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log/slog"
 	"strings"
 	"sync"
@@ -204,21 +205,6 @@ func (h *Hub) Render(ctx context.Context, chatID int64, templateID string, data 
 	return nil
 }
 
-// RenderPrompt buffers the chat input prompt and binds its sent message ID
-// to the user's session so the reply can edit it into a status line.
-func (h *Hub) RenderPrompt(ctx context.Context, chatID, userID int64, templateID string, data any, kb telegram.InlineKeyboard) error {
-	b := h.bundle.Get()
-	if b == nil {
-		return telegram.Permanent(fmt.Errorf("templates not loaded"))
-	}
-	html, err := b.Render(templateID, data)
-	if err != nil {
-		return telegram.Permanent(err)
-	}
-	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb, EditOf: h.callbackMsgID, CapturePromptFor: userID})
-	return nil
-}
-
 // RenderText buffers pre-rendered HTML (composed by trusted code paths).
 func (h *Hub) RenderText(ctx context.Context, chatID int64, html string, kb telegram.InlineKeyboard) error {
 	h.pending = append(h.pending, Outbound{ChatID: chatID, HTML: html, KB: kb, EditOf: h.callbackMsgID})
@@ -246,15 +232,12 @@ func (h *Hub) Flush(ctx context.Context) error {
 			}
 			continue
 		}
-		msgID, err := h.sender.SendMessage(ctx, o.ChatID, o.HTML, o.KB)
+		_, err := h.sender.SendMessage(ctx, o.ChatID, o.HTML, o.KB)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
-		}
-		if o.CapturePromptFor != 0 && msgID != 0 {
-			h.bindPromptToSession(ctx, o.CapturePromptFor, msgID)
 		}
 	}
 	return firstErr
@@ -321,6 +304,28 @@ func (h *Hub) RenderPayload(templateID string, payload json.RawMessage) (string,
 	data, err := decodePayload(templateID, payload)
 	if err != nil {
 		return "", err
+	}
+	if msg, ok := data.(*messages.ChatIncomingDTO); ok {
+		msg.ReplyToText = excerpt(msg.ReplyToText, 140)
+		if msg.PhotoFileID != "" {
+			// A full Telegram caption may leave no room for the header or
+			// quote. Preserve the caption; the reply opens the full thread.
+			rendered, err := b.Render(templateID, msg)
+			if err != nil {
+				return "", err
+			}
+			if len([]rune(html.UnescapeString(rendered))) > 1024 {
+				msg.ReplyToText = ""
+				rendered, err = b.Render(templateID, msg)
+				if err != nil {
+					return "", err
+				}
+				if len([]rune(html.UnescapeString(rendered))) > 1024 {
+					return escapeErr(msg.Text), nil
+				}
+			}
+			return rendered, nil
+		}
 	}
 	return b.Render(templateID, data)
 }
@@ -516,7 +521,7 @@ func (h *Hub) dispatch(ctx context.Context, tx repository.DBTX, env Envelope, us
 			participantAction = true
 		}
 	}
-	if participantAction {
+	if participantAction && !strings.HasPrefix(env.CallbackData, "chat:page:") {
 		// Navigating away must never leave the old addressee armed.
 		if err := session.ClearTxf(ctx, tx, userID); err != nil {
 			return err

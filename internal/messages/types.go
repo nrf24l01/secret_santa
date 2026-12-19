@@ -83,37 +83,23 @@ type WishlistResyncDTO struct {
 	Wishes        string
 }
 
-// ChatComposeDTO prompts for an outgoing anonymous message. ReplyToText
-// quotes the message being answered (reply flow).
-type ChatComposeDTO struct {
-	RecipientName string
-	ToSanta       bool
-	ReplyToText   string
-	HasReplyTo    bool
-}
-
 // ChatHistoryDTO renders the conversation history.
 type ChatHistoryDTO struct {
-	Messages []ChatHistoryItem
+	Messages                        []ChatHistoryItem
+	ToSanta, Writing, Picker        bool
+	RecipientName, ReplyText, Issue string
+	Page, Pages                     int
+	Status, Timezone                string
+	DueAt                           int64
+	FocusText                       string
 }
 
 // ChatHistoryItem is one rendered history entry.
 type ChatHistoryItem struct {
-	Direction string // "to" or "from"
-	Text      string
-	Photo     bool
-}
-
-// ChatStatusDTO is the sender's editable status line. It echoes the
-// outgoing message text, marks an attached image, and names the question
-// being answered (for replies).
-type ChatStatusDTO struct {
-	Text        string
-	HasPhoto    bool
-	ReplyToText string
-	HasReplyTo  bool
-	Minutes     int // upper bound of the send window; 0 = sending now
-	HasMinutes  bool
+	Direction        string // "to" or "from"
+	Text             string
+	Photo            bool
+	ReplyText, State string
 }
 
 // ChatIncomingDTO renders an incoming anonymous message. The sender DTO
@@ -124,6 +110,7 @@ type ChatIncomingDTO struct {
 	Text        string
 	SenderName  string
 	PhotoFileID string
+	ReplyToText string
 }
 
 // DeadlineChangedDTO shows old and new deadlines.

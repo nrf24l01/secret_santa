@@ -81,13 +81,7 @@ func main() {
 	}
 	outbox := worker.NewOutbox(d.DB, client, renderer, clockReal{}, logger)
 	// Record per-message delivery state for anonymous chat messages.
-	outbox.SetOnDelivered(func(ctx context.Context, replyRef int64, ok bool) {
-		state := "SENT"
-		if !ok {
-			state = "FAILED"
-		}
-		_, _ = d.ExecContext(ctx, `UPDATE chat_messages SET delivery_state=?, delivered_at=? WHERE id=?`, state, time.Now().UnixMilli(), replyRef)
-	})
+	outbox.SetOnDelivered(hub.ChatDelivered)
 	// Revalidate relevance before sending: cancelled/finished games never
 	// receive stale actionable notifications (spec sections 10, 15).
 	outbox.SetRevalidator(func(ctx context.Context, gameID int64, notifType string) bool {

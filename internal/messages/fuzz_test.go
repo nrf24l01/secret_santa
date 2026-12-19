@@ -108,8 +108,9 @@ func injectStrings(fx any, s string) any {
 	case WishlistResyncDTO:
 		v.RecipientName, v.Wishes = s, s
 		return v
-	case ChatComposeDTO:
-		v.RecipientName = s
+	case ChatHistoryDTO:
+		v.RecipientName, v.ReplyText = s, s
+		v.Messages = []ChatHistoryItem{{Direction: "from", Text: s, ReplyText: s}}
 		return v
 	case ChatIncomingDTO:
 		v.Text, v.SenderName = s, s

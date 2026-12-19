@@ -30,10 +30,12 @@ const (
 func (h *Hub) freeText(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
 	sess, err := h.sessions.GetTx(ctx, tx, userID)
 	if err != nil {
-		// No session: the text is ignored; log the drop for diagnostics
-		// without the content.
-		h.logUserPhase(slog.LevelDebug, env, "text:ignored", "start", newOperationID())
-		return nil
+		if err == session.ErrNoSession {
+			// Log only the unaccepted input event, never its contents.
+			h.logUserPhase(slog.LevelDebug, env, "text:ignored", "start", newOperationID())
+			return h.expiredChat(ctx, tx, env, userID)
+		}
+		return err
 	}
 	h.logUserPhase(slog.LevelInfo, env, "text:"+string(sess.State), "done", newOperationID())
 	switch sess.State {
@@ -42,10 +44,8 @@ func (h *Hub) freeText(ctx context.Context, tx repository.DBTX, env Envelope, us
 			return session.ClearTxf(ctx, tx, userID)
 		}
 		return h.saveWishlist(ctx, tx, env, userID)
-	case sessionAwaitingChatRecipient, sessionAwaitingChatSanta:
-		return h.sendChat(ctx, tx, env, userID, sess.State == sessionAwaitingChatSanta)
-	case sessionAwaitingChatReply:
-		return h.sendChatReply(ctx, tx, env, userID)
+	case sessionAwaitingChatRecipient, sessionAwaitingChatSanta, sessionAwaitingChatReply:
+		return h.sendChat(ctx, tx, env, sess)
 	case sessionAdminBroadcast:
 		return h.broadcastText(ctx, tx, env, userID)
 	case sessionAdminKick:
@@ -92,55 +92,8 @@ func (h *Hub) callback(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return h.startChatCompose(ctx, tx, env, userID, true)
 	case data == "chat:history" || data == "btn:chat_history":
 		return h.showHistory(ctx, tx, env, userID)
-	case strings.HasPrefix(data, "chat:sendnow:") || strings.HasPrefix(data, "chat:delay:"):
-		notifID := atoi64(strings.SplitN(data, ":", 3)[2])
-		// Only the sender controls the delivery: the notification must be a
-		// pending chat message addressed to this private chat.
-		var chatID int64
-		if err := tx.QueryRowContext(ctx, `
-			SELECT telegram_chat_id FROM notifications WHERE id=? AND type='CHAT' AND status='PENDING'`,
-			notifID).Scan(&chatID); err != nil || chatID != env.ChatID {
-			return h.RenderText(ctx, env.ChatID, "Сообщения больше не в очереди.", nil)
-		}
-		if strings.HasPrefix(data, "chat:sendnow:") {
-			if _, err := tx.ExecContext(ctx, `UPDATE notifications SET next_attempt_at=NULL WHERE id=?`, notifID); err != nil {
-				return err
-			}
-			return h.RenderText(ctx, env.ChatID, "Отправим ваше сообщение сейчас.", nil)
-		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE notifications SET next_attempt_at = COALESCE(next_attempt_at, ?) + 3600000 WHERE id=?`,
-			h.clk.Now().UnixMilli(), notifID); err != nil {
-			return err
-		}
-		return h.RenderText(ctx, env.ChatID, "Отправка отложена на час.", replyKeyboard(h.bundle.Get(), "chat_history"))
-	case strings.HasPrefix(data, "chat:reply:"):
-		replyID := atoi64(strings.TrimPrefix(data, "chat:reply:"))
-		g, gerr := h.currentGame(ctx, tx)
-		if gerr != nil {
-			return nil
-		}
-		p, pfound := h.participant(ctx, tx, userID, g.ID)
-		if !pfound {
-			return nil
-		}
-		// Resolve the original message server-side: the actor must have
-		// received it, and it must belong to the current game.
-		var origText string
-		if err := tx.QueryRowContext(ctx, `
-			SELECT m.content FROM chat_messages m
-			JOIN assignments a ON a.id = m.assignment_id
-			JOIN games g ON g.id = a.game_id
-			WHERE m.id=? AND m.recipient_participant_id=? AND g.status='ACTIVE'`,
-			replyID, p.id).Scan(&origText); err != nil {
-			return h.RenderText(ctx, env.ChatID, "Сообщение больше не доступно для ответа.", nil)
-		}
-		if err := h.sessions.SetTxf(ctx, tx, userID, sessionAwaitingChatReply,
-			fmt.Sprintf("%d|0|%s", replyID, origText), 0); err != nil {
-			return err
-		}
-		dto := messages.ChatComposeDTO{ReplyToText: origText, HasReplyTo: true}
-		return h.RenderPrompt(ctx, env.ChatID, userID, "chat.compose", dto, replyKeyboard(h.bundle.Get(), "chat_history", "cancel"))
+	case strings.HasPrefix(data, "chat:"):
+		return h.chatAction(ctx, tx, env, userID)
 	case strings.HasPrefix(data, "adm:"):
 		if !isAdmin(h, env.From.ID) {
 			return nil

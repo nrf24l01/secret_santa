@@ -1,3 +1,4 @@
 <b>Сообщение от Тайного Санты</b>
 
-{{ if .Text }}{{ escape .Text }}{{ end }}
+{{ if .ReplyToText }}<i>В ответ на: «{{ escape .ReplyToText }}»</i>
+{{ end }}{{ if .Text }}{{ escape .Text }}{{ end }}

@@ -119,7 +119,9 @@ func TestOutboxRetriesTransient(t *testing.T) {
 	env := newEnv(t)
 	env.failCode.Store(500)
 	ctx := context.Background()
-	n := Notification{GameID: 1, TelegramChatID: 42, Type: "TEST", TemplateID: "chat.sent", Payload: json.RawMessage(`{}`), Idempotency: "k1"}
+	var outcomes []bool
+	env.outbox.SetOnDelivered(func(_ context.Context, _ int64, ok bool) { outcomes = append(outcomes, ok) })
+	n := Notification{GameID: 1, TelegramChatID: 42, Type: "CHAT", TemplateID: "chat.sent", ReplyRef: 1, StatusMsgID: 42, Payload: json.RawMessage(`{}`), Idempotency: "k1"}
 	if _, err := Enqueue(ctx, env.db, n); err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +151,25 @@ func TestOutboxRetriesTransient(t *testing.T) {
 	}
 	if status != "SENT" {
 		t.Errorf("status after recovery = %q", status)
+	}
+	if len(outcomes) != 1 || !outcomes[0] || env.calls.Load() != 2 {
+		t.Fatalf("transient failure marked final or edited recipient: %v, calls=%d", outcomes, env.calls.Load())
+	}
+}
+
+func TestChatSendNowDoesNotFlushOrWaitForDelayedMessage(t *testing.T) {
+	e := newEnv(t)
+	for i, at := range []int64{nowBase.Add(time.Hour).UnixMilli(), nowBase.UnixMilli()} {
+		if _, err := Enqueue(t.Context(), e.db, Notification{GameID: 1, TelegramChatID: 42, Type: "CHAT", TemplateID: "chat.incoming_from_santa", StreamKey: "chat_1", Sequence: int64(i + 1), ReplyRef: int64(i + 1), Idempotency: fmt.Sprint(i), NextAttemptAtMs: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.outbox.ProcessOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var sent int64
+	if err := e.db.QueryRow("SELECT reply_ref FROM notifications WHERE status='SENT'").Scan(&sent); err != nil || sent != 2 || e.calls.Load() != 1 {
+		t.Fatalf("sent %d: %v", sent, err)
 	}
 }
 

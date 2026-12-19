@@ -7,8 +7,7 @@ var requiredTemplateIDs = []string{
 	"user.menu", "game.waiting", "game.finished", "game.assignment",
 	"game.deadline_changed", "game.closed", "game.finished_notice", "game.cancelled_notice",
 	"wishlist.current", "wishlist.changed", "wishlist.added", "wishlist.removed", "wishlist.resync",
-	"chat.compose", "chat.incoming_from_santa", "chat.incoming_from_recipient",
-	"chat.status_queued", "chat.status_now", "chat.status_sent", "chat.status_failed", "chat.history",
+	"chat.incoming_from_santa", "chat.incoming_from_recipient", "chat.history",
 	"admin.participant_joined", "admin.participant_rejoined", "admin.participant_left",
 	"admin.draw_result", "admin.broadcast",
 	"superadmin.draw_blocked", "superadmin.feasible", "superadmin.infeasible", "superadmin.search_limit",
@@ -110,10 +109,6 @@ func registryFixtures() map[string][]any {
 			DrawStatsDTO{},
 			DrawStatsDTO{Count: 24, Wishes: 18, Queued: 24},
 		},
-		"chat.compose": {
-			ChatComposeDTO{RecipientName: "Александр"},
-			ChatComposeDTO{RecipientName: "Александр", ToSanta: true},
-		},
 		"chat.incoming_from_santa": {
 			ChatIncomingDTO{},
 			ChatIncomingDTO{Text: "Какой размер?", SenderName: "Александр"},
@@ -126,15 +121,9 @@ func registryFixtures() map[string][]any {
 		},
 		"chat.history": {
 			ChatHistoryDTO{},
+			ChatHistoryDTO{ToSanta: true, Writing: true, Status: "PENDING", DueAt: 1000000, Timezone: "UTC", ReplyText: "Какой размер?"},
 			ChatHistoryDTO{Messages: []ChatHistoryItem{{Direction: "to", Text: "Привет"}, {Direction: "from", Text: "", Photo: true}}},
 		},
-		"chat.status_now": {ChatStatusDTO{}},
-		"chat.status_queued": {
-			ChatStatusDTO{},
-			ChatStatusDTO{Text: "Привет", Minutes: 25, HasMinutes: true, HasPhoto: true, ReplyToText: "вопрос", HasReplyTo: true},
-		},
-		"chat.status_sent":   {ChatStatusDTO{Text: "Привет"}},
-		"chat.status_failed": {ChatStatusDTO{Text: "Привет", HasPhoto: true}},
 		"game.deadline_changed": {
 			DeadlineChangedDTO{},
 			DeadlineChangedDTO{OldDeadline: 1000000, NewDeadline: 2000000, Timezone: "UTC"},

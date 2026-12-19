@@ -5,5 +5,8 @@ CREATE TABLE participant_panels (
     message_id     INTEGER NOT NULL,
     participant_id INTEGER NOT NULL DEFAULT 0,
     side           TEXT NOT NULL DEFAULT '',
-    focus          INTEGER NOT NULL DEFAULT 0
+    focus          INTEGER NOT NULL DEFAULT 0,
+    writing        INTEGER NOT NULL DEFAULT 0,
+    reply_id       INTEGER NOT NULL DEFAULT 0,
+    page           INTEGER NOT NULL DEFAULT 0
 );

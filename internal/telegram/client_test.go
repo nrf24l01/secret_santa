@@ -90,6 +90,9 @@ func TestAnswerCallbackQuery(t *testing.T) {
 }
 
 func TestSplitHTML(t *testing.T) {
+	if parts := SplitHTML(strings.Repeat("&amp;", 1500)+"\n\nСтатус", 4096); len(parts) != 1 {
+		t.Fatal("escaped input split a single panel")
+	}
 	parts := SplitHTML(strings.Repeat("абзац\n", 1000), 4096)
 	if len(parts) < 2 {
 		t.Fatalf("expected split, got %d", len(parts))

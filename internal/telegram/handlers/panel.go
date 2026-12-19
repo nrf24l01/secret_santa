@@ -14,6 +14,10 @@ type panelView struct {
 	participantID int64
 	side          chat.Side
 	focus         int64
+	page          int
+	replyID       int64
+	writing       bool
+	issue         string
 }
 
 type messageDeleter interface {
@@ -25,6 +29,11 @@ type messageDeleter interface {
 func (h *Hub) flushPanel(ctx context.Context, o Outbound) error {
 	h.panelMu.Lock()
 	defer h.panelMu.Unlock()
+	if o.panel.side != "" {
+		if err := h.renderThread(ctx, &o); err != nil {
+			return err
+		}
+	}
 	var previous, latest int64
 	err := h.db.QueryRowContext(ctx, `SELECT message_id FROM participant_panels WHERE chat_id=?`, o.ChatID).Scan(&previous)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -52,10 +61,15 @@ func (h *Hub) flushPanel(ctx context.Context, o Outbound) error {
 			return err
 		}
 	}
-	if _, err := h.db.ExecContext(ctx, `INSERT INTO participant_panels(chat_id,message_id,participant_id,side,focus)
-		VALUES(?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET message_id=excluded.message_id,
-		participant_id=excluded.participant_id, side=excluded.side, focus=excluded.focus`,
-		o.ChatID, target, o.panel.participantID, o.panel.side, o.panel.focus); err != nil {
+	return h.rememberPanel(ctx, o, previous, target)
+}
+
+func (h *Hub) rememberPanel(ctx context.Context, o Outbound, previous, target int64) error {
+	if _, err := h.db.ExecContext(ctx, `INSERT INTO participant_panels(chat_id,message_id,participant_id,side,focus,writing,reply_id,page)
+		VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET message_id=excluded.message_id,
+		participant_id=excluded.participant_id, side=excluded.side, focus=excluded.focus,
+		writing=excluded.writing,reply_id=excluded.reply_id,page=excluded.page`,
+		o.ChatID, target, o.panel.participantID, o.panel.side, o.panel.focus, o.panel.writing, o.panel.replyID, o.panel.page); err != nil {
 		return err
 	}
 	if o.CapturePromptFor != 0 {

@@ -6,6 +6,7 @@ import (
 	cryptorand "crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -28,6 +29,8 @@ const RateLimit = 10
 
 // RateWindow is the rolling rate-limit window.
 const RateWindow = 60 * time.Second
+
+var ErrRateLimit = errors.New("chat: rate limit reached, try again later")
 
 // Send delay bounds (default 15–30 min): a randomized delay decouples the
 // sender's "online now" from the recipient's notification time, preventing
@@ -127,7 +130,7 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 		var rateActor int64
 		_ = tx.QueryRowContext(ctx, `SELECT u.telegram_id FROM participants p JOIN users u ON u.id=p.user_id WHERE p.id=?`, senderParticipantID).Scan(&rateActor)
 		s.log.Warn("chat.rate_limited", logx.Event("chat.rate_limited"), logx.Component("chat"), slog.Int64("actor", rateActor))
-		return 0, 0, fmt.Errorf("chat: rate limit reached, try again later")
+		return 0, 0, ErrRateLimit
 	}
 	// Resolve the conversation and counterpart from the assignment.
 	var assignmentID, counterpartID int64
@@ -261,6 +264,7 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 		Keyboard:        kb,
 		PhotoFileID:     photoFileID,
 		NextAttemptAtMs: nextAttempt,
+		StatusMsgID:     statusMsgRef,
 	})
 	if err != nil {
 		return 0, 0, fmt.Errorf("chat: enqueue: %w", err)

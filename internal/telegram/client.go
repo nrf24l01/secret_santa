@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -278,7 +279,7 @@ func boolPtr(b bool) *bool { return &b }
 // SplitHTML splits an HTML message into parts of at most limit runes,
 // breaking on newlines outside tags and keeping tags balanced per part.
 func SplitHTML(s string, limit int) []string {
-	if len([]rune(s)) <= limit {
+	if len([]rune(s)) <= limit || len([]rune(html.UnescapeString(s))) <= limit {
 		return []string{s}
 	}
 	var parts []string

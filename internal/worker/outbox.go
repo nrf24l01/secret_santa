@@ -62,7 +62,7 @@ type claimRecord struct {
 	replyRef    int64
 	keyboard    string
 	photoFileID string
-	statusMsgID int64
+	kind        string
 }
 
 // Outbox delivers queued notifications with retries and stream ordering.
@@ -78,7 +78,7 @@ type Outbox struct {
 	revalidate  func(ctx context.Context, gameID int64, notifType string) bool
 }
 
-// SetOnDelivered registers a callback invoked after each delivery attempt
+// SetOnDelivered registers a callback invoked after a terminal outcome
 // for notifications carrying an internal reply reference (chat messages).
 func (o *Outbox) SetOnDelivered(fn func(ctx context.Context, replyRef int64, ok bool)) {
 	o.onDelivered = fn
@@ -173,7 +173,7 @@ func (o *Outbox) Run(ctx context.Context) {
 func (o *Outbox) ProcessOnce(ctx context.Context) error {
 	now := o.clk.Now().UnixMilli()
 	rows, err := o.db.QueryContext(ctx, `
-		SELECT id, telegram_chat_id, template_id, payload, stream_key, sequence, game_id, COALESCE(reply_ref,0), keyboard, COALESCE(photo_file_id,''), COALESCE(status_msg_id,0)
+		SELECT id, telegram_chat_id, template_id, payload, stream_key, sequence, game_id, COALESCE(reply_ref,0), keyboard, COALESCE(photo_file_id,''), type
 		FROM notifications
 		WHERE (status = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
 		   OR (status = 'PROCESSING' AND lease_until IS NOT NULL AND lease_until <= ?)
@@ -186,7 +186,7 @@ func (o *Outbox) ProcessOnce(ctx context.Context) error {
 		defer rows.Close()
 		for rows.Next() {
 			var c claimRecord
-			if err := rows.Scan(&c.id, &c.chatID, &c.templateID, &c.payload, &c.streamKey, &c.sequence, &c.gameID, &c.replyRef, &c.keyboard, &c.photoFileID, &c.statusMsgID); err != nil {
+			if err := rows.Scan(&c.id, &c.chatID, &c.templateID, &c.payload, &c.streamKey, &c.sequence, &c.gameID, &c.replyRef, &c.keyboard, &c.photoFileID, &c.kind); err != nil {
 				return fmt.Errorf("outbox: scan: %w", err)
 			}
 			batch = append(batch, c)
@@ -227,7 +227,9 @@ func (o *Outbox) claimOne(ctx context.Context, id, leaseUntil int64) bool {
 
 // deliver sends one claimed notification and records the outcome.
 func (o *Outbox) deliver(ctx context.Context, c claimRecord) {
-	if c.streamKey != nil && c.sequence != nil {
+	// Each chat message has its own user-controlled due time. Other streams
+	// (notably incremental wishlist changes) still require strict ordering.
+	if c.kind != "CHAT" && c.streamKey != nil && c.sequence != nil {
 		var pred int
 		_ = o.db.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM notifications WHERE stream_key = ? AND sequence < ? AND status IN ('PENDING','PROCESSING') AND id <> ?`,
@@ -238,7 +240,7 @@ func (o *Outbox) deliver(ctx context.Context, c claimRecord) {
 		}
 	}
 	if o.revalidate != nil && !o.revalidate(ctx, c.gameID, c.templateID) {
-		_ = o.markCancelled(ctx, c.id)
+		o.finish(ctx, c, "CANCELLED", 0, "")
 		o.log.Warn("outbox.cancelled", logx.Event("outbox.cancelled"), logx.Component("outbox"), slog.String("notification_type", c.templateID))
 		return
 	}
@@ -246,7 +248,7 @@ func (o *Outbox) deliver(ctx context.Context, c claimRecord) {
 	if err != nil {
 		o.log.Error("outbox.render.failed", logx.Event("outbox.failed"), logx.Component("outbox"),
 			slog.String("error_kind", logx.SafeErr(err)))
-		_ = o.markFailed(ctx, c.id, "bad_payload")
+		o.finish(ctx, c, "FAILED", 0, "bad_payload")
 		return
 	}
 	var kb telegram.InlineKeyboard
@@ -262,47 +264,36 @@ func (o *Outbox) deliver(ctx context.Context, c claimRecord) {
 		msgID, sendErr = o.sender.SendMessage(sendCtx, c.chatID, html, kb)
 	}
 	cancel()
-	// Record chat delivery state for anonymous messages.
-	if o.onDelivered != nil && c.replyRef != 0 {
-		o.onDelivered(ctx, c.replyRef, sendErr == nil)
-	}
 	if sendErr == nil {
-		_ = o.markSent(ctx, c.id, msgID)
+		o.finish(ctx, c, "SENT", msgID, "")
 		o.log.Info("outbox.sent", logx.Event("outbox.sent"), logx.Component("outbox"), slog.String("notification_type", c.templateID))
-		o.editChatStatus(ctx, c, "chat.status_sent")
 		return
 	}
 	o.handleSendError(ctx, c, sendErr)
 }
 
-// editChatStatus updates the sender's editable status line after a terminal
-// delivery outcome for anonymous chat messages.
-func (o *Outbox) editChatStatus(ctx context.Context, c claimRecord, templateID string) {
-	if c.statusMsgID == 0 {
+// Commit visibility and the outbox outcome together before refreshing the
+// sender's current panel. Never edit a sender message in the recipient chat.
+func (o *Outbox) finish(ctx context.Context, c claimRecord, state string, msgID int64, kind string) {
+	tx, err := o.db.BeginTx(ctx, nil)
+	if err != nil {
+		o.log.Warn("outbox.outcome_failed")
 		return
 	}
-	// The chat payload carries Text + PhotoFileID; the status template
-	// echoes the text and marks the image.
-	var src struct {
-		Text        string `json:"Text"`
-		PhotoFileID string `json:"PhotoFileID"`
-		ReplyToText string `json:"ReplyToText"`
+	defer tx.Rollback()
+	now := o.clk.Now().UnixMilli()
+	_, err = tx.ExecContext(ctx, `UPDATE notifications SET status=?,telegram_message_id=NULLIF(?,0),
+		attempts=attempts+?,lease_until=NULL,last_error=NULLIF(?,''),updated_at=? WHERE id=?`, state, msgID, state == "SENT", kind, now, c.id)
+	isChat := c.kind == "CHAT" && c.replyRef != 0
+	if err == nil && isChat {
+		_, err = tx.ExecContext(ctx, `UPDATE chat_messages SET delivery_state=?,delivered_at=? WHERE id=?`, state, now, c.replyRef)
 	}
-	_ = json.Unmarshal([]byte(c.payload), &src)
-	dto := map[string]any{"Text": src.Text, "HasPhoto": src.PhotoFileID != "", "ReplyToText": src.ReplyToText, "HasReplyTo": src.ReplyToText != ""}
-	dtoJSON, _ := json.Marshal(dto)
-	html, err := o.render(ctx, templateID, dtoJSON)
-	if err != nil {
-		o.log.Debug("outbox.status.render_failed", logx.Event("outbox.failed"), logx.Component("outbox"))
+	if err != nil || tx.Commit() != nil {
+		o.log.Warn("outbox.outcome_failed")
 		return
 	}
-	editCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err = o.sender.EditMessage(editCtx, c.chatID, c.statusMsgID, html, nil)
-	cancel()
-	if err != nil {
-		// Editing may fail (message too old, chat cleared) — delivery state
-		// is already recorded; nothing else to do.
-		o.log.Debug("outbox.status.edit_failed", logx.Event("outbox.failed"), logx.Component("outbox"), slog.String("error_kind", logx.SafeErr(err)))
+	if isChat && o.onDelivered != nil {
+		o.onDelivered(ctx, c.replyRef, state == "SENT")
 	}
 }
 
@@ -316,21 +307,19 @@ func (o *Outbox) handleSendError(ctx context.Context, c claimRecord, err error) 
 		o.log.Warn("outbox.retry_scheduled", logx.Event("outbox.retry_scheduled"), logx.Component("outbox"),
 			slog.String("error_kind", "rate_limit"), slog.Int("attempt", attempts+1))
 	case errors.Is(err, bot.ErrorForbidden), errors.Is(err, bot.ErrorBadRequest):
-		_ = o.markFailed(ctx, id, logx.SafeErr(err))
+		o.finish(ctx, c, "FAILED", 0, logx.SafeErr(err))
 		o.log.Warn("outbox.failed", logx.Event("outbox.failed"), logx.Component("outbox"), slog.String("error_kind", logx.SafeErr(err)))
 		if strings.HasPrefix(c.templateID, "chat.") {
 			// Actor-free per spec section 16.3: no sender/receiver identity.
 			o.log.Warn("chat.delivery_failed", logx.Event("chat.delivery_failed"), logx.Component("chat"), slog.String("error_kind", logx.SafeErr(err)))
 		}
-		o.editChatStatus(ctx, c, "chat.status_failed")
 	default:
 		if attempts+1 >= o.maxAttempts {
-			_ = o.markFailed(ctx, id, logx.SafeErr(err))
+			o.finish(ctx, c, "FAILED", 0, logx.SafeErr(err))
 			o.log.Error("outbox.failed", logx.Event("outbox.failed"), logx.Component("outbox"), slog.String("error_kind", logx.SafeErr(err)))
 			if strings.HasPrefix(c.templateID, "chat.") {
 				o.log.Warn("chat.delivery_failed", logx.Event("chat.delivery_failed"), logx.Component("chat"), slog.String("error_kind", logx.SafeErr(err)))
 			}
-			o.editChatStatus(ctx, c, "chat.status_failed")
 			return
 		}
 		backoff := time.Duration(1<<uint(attempts)) * time.Second
@@ -350,29 +339,10 @@ func (o *Outbox) attempts(ctx context.Context, id int64) int {
 	return a
 }
 
-func (o *Outbox) markSent(ctx context.Context, id, msgID int64) error {
-	_, err := o.db.ExecContext(ctx,
-		`UPDATE notifications SET status='SENT', telegram_message_id=?, lease_until=NULL, attempts=attempts+1, updated_at=? WHERE id=?`,
-		msgID, time.Now().UnixMilli(), id)
-	return err
-}
-
 func (o *Outbox) markRetry(ctx context.Context, id int64, attempts int, nextAt int64, kind string) error {
 	_, err := o.db.ExecContext(ctx,
 		`UPDATE notifications SET status='PENDING', attempts=?, next_attempt_at=?, lease_until=NULL, last_error=?, updated_at=? WHERE id=?`,
 		attempts, nextAt, kind, time.Now().UnixMilli(), id)
-	return err
-}
-
-func (o *Outbox) markFailed(ctx context.Context, id int64, kind string) error {
-	_, err := o.db.ExecContext(ctx,
-		`UPDATE notifications SET status='FAILED', lease_until=NULL, last_error=?, updated_at=? WHERE id=?`,
-		kind, time.Now().UnixMilli(), id)
-	return err
-}
-
-func (o *Outbox) markCancelled(ctx context.Context, id int64) error {
-	_, err := o.db.ExecContext(ctx, `UPDATE notifications SET status='CANCELLED', lease_until=NULL, updated_at=? WHERE id=?`, time.Now().UnixMilli(), id)
 	return err
 }
 
