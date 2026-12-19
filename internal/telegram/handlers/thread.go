@@ -3,10 +3,12 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"unicode/utf8"
 
 	"santa/internal/messages"
 	"santa/internal/service/chat"
+	"santa/internal/session"
 	"santa/internal/telegram"
 )
 
@@ -63,6 +65,16 @@ func (h *Hub) renderThread(ctx context.Context, o *Outbound) error {
 	g, p, ok := h.chatParticipant(ctx, h.db, userID)
 	if !ok || p.id != v.participantID {
 		return sql.ErrNoRows
+	}
+	if v.writing && o.prompt == nil {
+		// A background refresh must not revive an expired or cancelled prompt.
+		s, err := h.sessions.GetScoped(ctx, userID, g.ID)
+		if err != nil && !errors.Is(err, session.ErrNoSession) {
+			return err
+		}
+		if err != nil || s.State != v.chatState() || s.Payload != v.payload(o.EditOf) {
+			v.writing, v.replyID = false, 0
+		}
 	}
 	items, err := h.chatSvc.History(ctx, h.db, p.id, v.side)
 	if err != nil {

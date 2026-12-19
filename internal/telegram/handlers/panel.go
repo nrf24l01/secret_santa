@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"santa/internal/service/chat"
+	"santa/internal/session"
 )
 
 // Only an open conversation can be refreshed by a background delivery.
@@ -22,6 +23,20 @@ type panelView struct {
 
 type messageDeleter interface {
 	DeleteMessage(context.Context, int64, int64) error
+}
+
+func (v panelView) chatState() session.State {
+	if v.replyID != 0 {
+		return sessionAwaitingChatReply
+	}
+	if v.side == chat.SideFromSanta {
+		return sessionAwaitingChatSanta
+	}
+	return sessionAwaitingChatRecipient
+}
+
+func (v panelView) payload(messageID int64) string {
+	return itoa(v.replyID) + "|" + itoa(messageID)
 }
 
 // flushPanel runs after the update transaction commits. Serialize writes with
@@ -57,23 +72,50 @@ func (h *Hub) flushPanel(ctx context.Context, o Outbound) error {
 	}
 	if target == 0 {
 		target, err = h.sender.SendMessage(ctx, o.ChatID, o.HTML, o.KB)
-		if err != nil || target == 0 {
+		if err != nil {
 			return err
+		}
+		if target == 0 {
+			return errors.New("panel: missing Telegram message ID")
 		}
 	}
 	return h.rememberPanel(ctx, o, previous, target)
 }
 
 func (h *Hub) rememberPanel(ctx context.Context, o Outbound, previous, target int64) error {
-	if _, err := h.db.ExecContext(ctx, `INSERT INTO participant_panels(chat_id,message_id,participant_id,side,focus,writing,reply_id,page)
+	// Navigation has already cleared the previous addressee. Activate the
+	// new one atomically with the bookmark, only after Telegram accepted it.
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO participant_panels(chat_id,message_id,participant_id,side,focus,writing,reply_id,page)
 		VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET message_id=excluded.message_id,
 		participant_id=excluded.participant_id, side=excluded.side, focus=excluded.focus,
 		writing=excluded.writing,reply_id=excluded.reply_id,page=excluded.page`,
 		o.ChatID, target, o.panel.participantID, o.panel.side, o.panel.focus, o.panel.writing, o.panel.replyID, o.panel.page); err != nil {
 		return err
 	}
-	if o.CapturePromptFor != 0 {
-		h.bindPromptToSession(ctx, o.CapturePromptFor, target)
+	if s := o.prompt; s != nil {
+		payload := ""
+		if o.panel.writing {
+			payload = o.panel.payload(target)
+		}
+		if err := h.sessions.SetTxf(ctx, tx, s.UserID, s.State, payload, s.GameID); err != nil {
+			return err
+		}
+	} else if o.panel.writing && previous != target {
+		// Moving a live conversation for incoming text must not renew its
+		// timeout or recreate a session that navigation already cleared.
+		if _, err := tx.ExecContext(ctx, `UPDATE user_sessions SET payload=?
+			WHERE user_id=(SELECT user_id FROM participants WHERE id=?) AND state=? AND payload=?`,
+			o.panel.payload(target), o.panel.participantID, o.panel.chatState(), o.panel.payload(previous)); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
 	}
 	if deleter, ok := h.sender.(messageDeleter); ok {
 		for _, id := range []int64{previous, o.cleanupID} {

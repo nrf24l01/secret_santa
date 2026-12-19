@@ -90,7 +90,8 @@ func (h *Hub) join(ctx context.Context, tx repository.DBTX, env Envelope, userID
 	if err := h.Render(ctx, env.ChatID, "registration.registered", messages.RegisteredDTO{}, replyKeyboard(h.bundle.Get(), "skip")); err != nil {
 		return err
 	}
-	return h.sessions.SetTxf(ctx, tx, userID, sessionAwaitingWishlist, "", h.envGameIDTx(ctx, tx))
+	h.pending[len(h.pending)-1].prompt = &session.Session{UserID: userID, GameID: h.envGameIDTx(ctx, tx), State: sessionAwaitingWishlist}
+	return nil
 }
 
 // decline handles explicit refusal (idempotent, no registration).
@@ -127,12 +128,13 @@ func (h *Hub) startWishEdit(ctx context.Context, tx repository.DBTX, env Envelop
 	if !found || p.status != domain.PartRegistered {
 		return nil
 	}
-	if err := h.sessions.SetTxf(ctx, tx, userID, sessionAwaitingWishlist, "", g.ID); err != nil {
-		return err
-	}
 	cur, has, _, _ := h.wishSvc.Latest(ctx, tx, p.id)
 	dto := messages.WishlistCurrentDTO{Content: cur, HasContent: has, Editing: true}
-	return h.Render(ctx, env.ChatID, "wishlist.current", dto, replyKeyboard(h.bundle.Get(), "cancel"))
+	if err := h.Render(ctx, env.ChatID, "wishlist.current", dto, replyKeyboard(h.bundle.Get(), "cancel")); err != nil {
+		return err
+	}
+	h.pending[len(h.pending)-1].prompt = &session.Session{UserID: userID, GameID: g.ID, State: sessionAwaitingWishlist}
+	return nil
 }
 
 // saveWishlist consumes wishlist free text.

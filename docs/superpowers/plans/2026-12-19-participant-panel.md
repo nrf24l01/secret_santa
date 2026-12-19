@@ -24,16 +24,16 @@ No redraw, queue reset, bulk cleanup or production database access. Maintain leg
 
 ### Task 1: Conversation boundaries
 
-- [ ] Add hidden-message, bidirectional and cross-channel assertions to `internal/service/chat/service_test.go`. Run `go test ./internal/service/chat` and observe failure.
-- [ ] Update `internal/service/chat/service.go` History and reply authorization; expose notification timing and quoted text. Test and commit.
+- [x] Add hidden-message, bidirectional and cross-channel assertions to `internal/service/chat/service_test.go`. Run `go test ./internal/service/chat` and observe failure.
+- [x] Update `internal/service/chat/service.go` History and reply authorization; expose notification timing and quoted text. Test and commit.
 
 ### Task 2: Working message
 
-- [ ] Exercise reuse, replacement and cleanup with Telegram IDs in `internal/telegram/handlers/chatstatus_test.go`. Run `go test ./internal/telegram/handlers`.
-- [ ] Add `migrations/00005_participant_panels.sql`, input IDs in `internal/telegram/router.go`, DeleteMessage in `internal/telegram/client.go`, and post-commit lifecycle in `internal/telegram/handlers/panel.go`. Connect menu and wishlist templates. Test and commit.
+- [x] Exercise reuse, replacement and cleanup with Telegram IDs in `internal/telegram/handlers/chatstatus_test.go`. Run `go test ./internal/telegram/handlers`.
+- [x] Add `migrations/00005_participant_panels.sql`, input IDs in `internal/telegram/router.go`, DeleteMessage in `internal/telegram/client.go`, and post-commit lifecycle in `internal/telegram/handlers/panel.go`. Connect menu and wishlist templates. Test and commit.
 
 ### Task 3: Conversation UI and delivery
 
-- [ ] Extend the handler flow for restart, paging, sender controls, terminal delivery and navigation. Verify it fails before wiring.
-- [ ] Implement `internal/telegram/handlers/conversation.go`, connect `admin.go`, `registration.go`, `user.go`, `internal/messages` and `templates/ru`. Use the same view to refresh delivery in `cmd/bot/main.go` and `internal/worker/outbox.go`.
+- [x] Extend the handler flow for restart, paging, sender controls, terminal delivery and navigation. Verify it fails before wiring.
+- [x] Implement `internal/telegram/handlers/conversation.go`, connect `admin.go`, `registration.go`, `user.go`, `internal/messages` and `templates/ru`. Use the same view to refresh delivery in `cmd/bot/main.go` and `internal/worker/outbox.go`.
 - [ ] Verify `tests/integration_test.go` with real queued delivery and the previous database version. Run build, vet, all tests and race tests. Review and commit. Push main and verify the exact CI run.

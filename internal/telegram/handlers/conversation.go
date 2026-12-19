@@ -42,7 +42,7 @@ func (h *Hub) startChatCompose(ctx context.Context, tx repository.DBTX, env Enve
 	if toSanta {
 		side = chat.SideFromSanta
 	}
-	return h.openThread(ctx, tx, env, userID, g, p, panelView{side: side, writing: true})
+	return h.openThread(env, userID, g, p, panelView{side: side, writing: true})
 }
 
 // Resolve the side from the stored assignment, never from the button's label.
@@ -94,9 +94,7 @@ func (h *Hub) chatAction(ctx context.Context, tx repository.DBTX, env Envelope, 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if !draft {
-			err = session.ClearTxf(ctx, tx, userID)
-		}
+		err = session.ClearTxf(ctx, tx, userID)
 		v.writing = draft
 	case "reply":
 		v.side, err = replySide(ctx, tx, p.id, id)
@@ -112,7 +110,7 @@ func (h *Hub) chatAction(ctx context.Context, tx repository.DBTX, env Envelope, 
 	if err != nil {
 		return err
 	}
-	return h.openThread(ctx, tx, env, userID, g, p, v)
+	return h.openThread(env, userID, g, p, v)
 }
 
 // Keep unaccepted input in Telegram and make it clear that nothing was sent.
@@ -170,23 +168,11 @@ func (h *Hub) scheduleChat(ctx context.Context, tx repository.DBTX, g domain.Gam
 	return v, err
 }
 
-func (h *Hub) openThread(ctx context.Context, tx repository.DBTX, env Envelope, userID int64, g domain.Game, p participant, v panelView) error {
-	if v.writing {
-		state := sessionAwaitingChatRecipient
-		if v.side == chat.SideFromSanta {
-			state = sessionAwaitingChatSanta
-		}
-		if v.replyID != 0 {
-			state = sessionAwaitingChatReply
-		}
-		if err := h.sessions.SetTxf(ctx, tx, userID, state, itoa(v.replyID)+"|"+itoa(env.CallbackMsgID), g.ID); err != nil {
-			return err
-		}
-	}
+func (h *Hub) openThread(env Envelope, userID int64, g domain.Game, p participant, v panelView) error {
 	v.participantID = p.id
 	o := Outbound{ChatID: env.ChatID, EditOf: env.CallbackMsgID, panel: &v}
 	if v.writing {
-		o.CapturePromptFor = userID
+		o.prompt = &session.Session{UserID: userID, GameID: g.ID, State: v.chatState()}
 	}
 	h.pending = append(h.pending, o)
 	return nil
@@ -215,6 +201,20 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, se
 	} else if sess.State == sessionAwaitingChatSanta {
 		v.side = chat.SideFromSanta
 	}
+	// Pre-upgrade sessions have no panel row. Once a panel exists the
+	// visible participant, destination and quoted message must all match.
+	var matches bool
+	err := tx.QueryRowContext(ctx, `SELECT writing AND participant_id=? AND side=? AND reply_id=? AND message_id=?
+		FROM participant_panels WHERE chat_id=?`, p.id, v.side, replyID, prompt, env.ChatID).Scan(&matches)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && !matches {
+		if err := session.ClearTxf(ctx, tx, sess.UserID); err != nil {
+			return err
+		}
+		return h.expiredChat(ctx, tx, env, sess.UserID)
+	}
 	target := chat.TargetRecipient
 	if v.side == chat.SideFromSanta {
 		target = chat.TargetSanta
@@ -240,13 +240,18 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, se
 			if err := session.ClearTxf(ctx, tx, sess.UserID); err != nil {
 				return err
 			}
-			o.cleanupID = env.MessageID
+			if env.PhotoFileID != "" {
+				// The panel only shows a marker. Keep the original above it.
+				o.moveDown = true
+			} else {
+				o.cleanupID = env.MessageID
+			}
 		}
 	}
 	if v.issue != "" {
 		v.writing = true
 		v.replyID = replyID
-		o.CapturePromptFor = sess.UserID
+		o.prompt = &sess
 	}
 	h.pending = append(h.pending, o)
 	return nil

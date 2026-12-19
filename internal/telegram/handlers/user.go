@@ -39,20 +39,18 @@ type User = telegram.User
 type timeNow = time.Time
 type timeVal = time.Time
 
-// Hub wires transport envelopes to services and renders responses.
 // Outbound is one rendered message buffered until the transaction commits.
 // EditOf non-zero means the message edits a previously sent bot message
-// instead of sending a new one. CapturePromptFor stores the sent Telegram
-// message ID into that user's session payload (prompt binding).
+// instead of sending a new one. Only a displayed prompt can accept input.
 type Outbound struct {
-	ChatID           int64
-	HTML             string
-	KB               telegram.InlineKeyboard
-	EditOf           int64
-	CapturePromptFor int64
-	panel            *panelView
-	cleanupID        int64
-	moveDown         bool
+	ChatID    int64
+	HTML      string
+	KB        telegram.InlineKeyboard
+	EditOf    int64
+	prompt    *session.Session
+	panel     *panelView
+	cleanupID int64
+	moveDown  bool
 }
 
 type Hub struct {
@@ -241,22 +239,6 @@ func (h *Hub) Flush(ctx context.Context) error {
 		}
 	}
 	return firstErr
-}
-
-// bindPromptToSession records the prompt message's Telegram ID in the
-// user's chat-session payload so the reply can be edited into a status
-// line. The payload format is "<replyID>|<promptMsgID>".
-func (h *Hub) bindPromptToSession(ctx context.Context, userID, promptMsgID int64) {
-	var payload string
-	if err := h.db.QueryRowContext(ctx, `SELECT payload FROM user_sessions WHERE user_id=?`, userID).Scan(&payload); err != nil {
-		return
-	}
-	reply := "0"
-	if parts := strings.SplitN(payload, "|", 2); len(parts) == 2 && parts[0] != "" {
-		reply = parts[0]
-	}
-	newPayload := reply + "|" + fmt.Sprint(promptMsgID)
-	_, _ = h.db.ExecContext(ctx, `UPDATE user_sessions SET payload=? WHERE user_id=?`, newPayload, userID)
 }
 
 // answerCallback acknowledges a callback query promptly.

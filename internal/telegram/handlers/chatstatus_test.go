@@ -328,7 +328,6 @@ func TestLatestHistoryPage(t *testing.T) {
 func TestIncomingTextMovesOpenThreadToBottom(t *testing.T) {
 	h, r, clk := testConversation(t)
 	ctx := t.Context()
-	press(t, h, 702, 65, "chat:to_santa")
 	if _, err := h.db.Exec(`INSERT INTO chat_messages(assignment_id,sender_participant_id,recipient_participant_id,content,created_at,delivery_state)
 		VALUES(1,2,1,'первое',1,'SENT')`); err != nil {
 		t.Fatal(err)
@@ -338,7 +337,9 @@ func TestIncomingTextMovesOpenThreadToBottom(t *testing.T) {
 	}
 	w := worker.NewOutbox(h.db.DB, r, func(_ context.Context, id string, p json.RawMessage) (string, error) { return h.RenderPayload(id, p) }, clk, nil)
 	w.SetOnDelivered(h.ChatDelivered)
-	clk.Advance(30 * time.Minute)
+	clk.Advance(10 * time.Minute)
+	press(t, h, 702, 65, "chat:to_santa")
+	clk.Advance(20 * time.Minute)
 	if err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -346,6 +347,15 @@ func TestIncomingTextMovesOpenThreadToBottom(t *testing.T) {
 		t.Fatalf("incoming notification left old thread behind: %+v", r)
 	}
 	panelAction(t, r, "chat:reply:")
+	if !strings.Contains(r.last, "Напиши сообщение") {
+		t.Fatal("moving panel discarded a live prompt")
+	}
+	if err := h.HandleEnvelope(ctx, Envelope{ChatID: 702, From: User{ID: 702}, Type: "message", MessageID: 102, Text: "принято"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.last, "принято") || !slices.Contains(r.deleted, 102) {
+		t.Fatalf("moved prompt refused input: %+v", r)
+	}
 }
 
 func TestLongPhotoReplyFitsTelegramCaption(t *testing.T) {
@@ -395,4 +405,88 @@ func TestExpiredComposeDoesNotLoseInput(t *testing.T) {
 		t.Fatalf("no recovery: %+v", r)
 	}
 	panelAction(t, r, "chat:to_santa")
+}
+
+func TestFailedSwitchNeverArmsInvisibleRecipient(t *testing.T) {
+	h, r, _ := testConversation(t)
+	press(t, h, 702, 30, "chat:to_recipient")
+	r.failEdit, r.failSend = true, true
+	if err := h.HandleEnvelope(t.Context(), Envelope{ChatID: 702, From: User{ID: 702}, Type: "callback", CallbackMsgID: 30, CallbackData: "chat:to_santa"}); err == nil {
+		t.Fatal("expected display failure")
+	}
+	r.failEdit, r.failSend = false, false
+	if err := h.HandleEnvelope(t.Context(), Envelope{ChatID: 702, From: User{ID: 702}, Type: "message", MessageID: 31, Text: "личное"}); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := h.db.QueryRow("SELECT COUNT(*) FROM chat_messages").Scan(&count); err != nil || count != 0 || slices.Contains(r.deleted, 31) {
+		t.Fatalf("invisible recipient accepted input: %v, count %d", err, count)
+	}
+}
+
+func TestFailedWishPromptDoesNotCaptureChatText(t *testing.T) {
+	h, r, _ := testConversation(t)
+	press(t, h, 702, 30, "chat:to_recipient")
+	r.failEdit, r.failSend = true, true
+	if err := h.HandleEnvelope(t.Context(), Envelope{ChatID: 702, From: User{ID: 702}, Type: "callback", CallbackMsgID: 30, CallbackData: "btn:edit_wishes"}); err == nil {
+		t.Fatal("expected display failure")
+	}
+	var count int
+	if err := h.db.QueryRow("SELECT COUNT(*) FROM user_sessions").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("invisible wishlist prompt active: %v, count %d", err, count)
+	}
+}
+
+func TestLateDeliveryDoesNotRedisplayExpiredPrompt(t *testing.T) {
+	h, r, clk := testConversation(t)
+	press(t, h, 702, 30, "chat:to_santa")
+	if _, _, err := h.chatSvc.Send(t.Context(), h.db, 1, "вопрос", 0, "", 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	w := worker.NewOutbox(h.db.DB, r, func(_ context.Context, id string, p json.RawMessage) (string, error) { return h.RenderPayload(id, p) }, clk, nil)
+	w.SetOnDelivered(h.ChatDelivered)
+	clk.Advance(31 * time.Minute)
+	if err := w.ProcessOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.last, "Напиши сообщение") {
+		t.Fatal(r.last)
+	}
+	panelAction(t, r, "chat:to_santa")
+}
+
+func TestPhotoInputStaysAvailableAbovePanel(t *testing.T) {
+	h, r, _ := testConversation(t)
+	press(t, h, 702, 30, "chat:to_santa")
+	if err := h.HandleEnvelope(t.Context(), Envelope{ChatID: 702, From: User{ID: 702}, Type: "message", MessageID: 31, PhotoFileID: "file", Caption: "цвет"}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.deleted, []int64{30}) || r.sends != 1 || !strings.Contains(r.last, "цвет") {
+		t.Fatalf("photo or panel lost: %+v", r)
+	}
+}
+
+func TestLateDeliveryKeepsReplyTarget(t *testing.T) {
+	h, r, clk := testConversation(t)
+	ctx := t.Context()
+	if _, _, err := h.chatSvc.Send(ctx, h.db, 1, "задержанный вопрос", 0, "", 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(time.Minute)
+	for i := 0; i < 16; i++ {
+		if _, err := h.db.Exec(`INSERT INTO chat_messages(assignment_id,sender_participant_id,recipient_participant_id,content,created_at,delivered_at,delivery_state)
+			VALUES (1,1,2,'другой вопрос',?,?,'SENT')`, clk.Now().UnixMilli(), clk.Now().UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	press(t, h, 702, 65, "chat:to_santa")
+	w := worker.NewOutbox(h.db.DB, r, func(_ context.Context, id string, p json.RawMessage) (string, error) { return h.RenderPayload(id, p) }, clk, nil)
+	w.SetOnDelivered(h.ChatDelivered)
+	clk.Advance(30 * time.Minute)
+	if err := w.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if action := panelAction(t, r, "chat:reply:"); action != "chat:reply:1" || !strings.Contains(r.last, "задержанный вопрос") {
+		t.Fatalf("reply action %s targets a different delivery", action)
+	}
 }

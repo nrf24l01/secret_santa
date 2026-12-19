@@ -274,7 +274,8 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	return msgID, notifID, nil
 }
 
-// History returns both directions of one assignment, oldest first.
+// History orders each side by when messages became visible to that participant:
+// creation for outgoing messages, delivery for incoming (delays can reorder them).
 func (s *Service) History(ctx context.Context, tx repository.DBTX, participantID int64, side Side) ([]HistoryItem, error) {
 	query := `
 		SELECT m.id, m.content, m.sender_participant_id, COALESCE(m.photo_file_id,''),
@@ -288,7 +289,8 @@ func (s *Service) History(ctx context.Context, tx repository.DBTX, participantID
 		LEFT JOIN notifications n ON n.idempotency_key='chat_'||a.id||'_'||m.id AND n.type='CHAT'
 		WHERE g.status IN ('ACTIVE','FINISHED') AND %s
 			AND (m.sender_participant_id=? OR (m.recipient_participant_id=? AND m.delivery_state='SENT'))
-		ORDER BY m.created_at, m.id`
+		ORDER BY CASE WHEN m.sender_participant_id=? THEN m.created_at ELSE COALESCE(m.delivered_at,m.created_at) END,
+			CASE WHEN m.recipient_participant_id=? THEN n.telegram_message_id END, m.id`
 	var cond string
 	switch side {
 	case SideFromSanta:
@@ -298,7 +300,7 @@ func (s *Service) History(ctx context.Context, tx repository.DBTX, participantID
 	default:
 		return nil, fmt.Errorf("chat: unknown conversation side")
 	}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(query, cond), participantID, participantID, participantID)
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(query, cond), participantID, participantID, participantID, participantID, participantID)
 	if err != nil {
 		return nil, fmt.Errorf("chat: history: %w", err)
 	}

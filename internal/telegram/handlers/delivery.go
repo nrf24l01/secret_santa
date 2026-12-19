@@ -37,7 +37,7 @@ func (h *Hub) ChatDelivered(ctx context.Context, id int64, ok bool) {
 func (h *Hub) promoteIncoming(ctx context.Context, id int64) {
 	v := &panelView{}
 	o := Outbound{panel: v}
-	var previous int64
+	var target int64
 	err := h.db.QueryRowContext(ctx, `SELECT b.chat_id,b.message_id,b.participant_id,b.side,b.writing,b.reply_id,n.telegram_message_id
 		FROM chat_messages m JOIN assignments a ON a.id=m.assignment_id
 		JOIN participants p ON p.id=m.recipient_participant_id JOIN users u ON u.id=p.user_id
@@ -45,16 +45,16 @@ func (h *Hub) promoteIncoming(ctx context.Context, id int64) {
 		JOIN notifications n ON n.reply_ref=m.id AND n.type='CHAT' AND n.telegram_chat_id=b.chat_id
 		WHERE m.id=? AND b.page=0 AND COALESCE(m.photo_file_id,'')='' AND n.status='SENT'
 		  AND b.side=CASE WHEN a.giver_id=p.id THEN 'to_recipient' ELSE 'from_santa' END`,
-		id).Scan(&o.ChatID, &previous, &v.participantID, &v.side, &v.writing, &v.replyID, &o.EditOf)
-	if err != nil || o.EditOf <= previous || h.renderThread(ctx, &o) != nil {
+		id).Scan(&o.ChatID, &o.EditOf, &v.participantID, &v.side, &v.writing, &v.replyID, &target)
+	if err != nil || target <= o.EditOf || h.renderThread(ctx, &o) != nil {
 		return
 	}
 	c, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := h.sender.EditMessage(c, o.ChatID, o.EditOf, o.HTML, o.KB); err != nil {
+	if err := h.sender.EditMessage(c, o.ChatID, target, o.HTML, o.KB); err != nil {
 		return
 	}
-	if err := h.rememberPanel(ctx, o, previous, o.EditOf); err != nil {
+	if err := h.rememberPanel(ctx, o, o.EditOf, target); err != nil {
 		h.log.Debug("chat.panel_move_failed")
 	}
 }
