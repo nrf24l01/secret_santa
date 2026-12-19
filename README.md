@@ -18,7 +18,7 @@ directional allowlists.
 - `/start_game` draw: single directed cycle, no self-assignments, no reciprocal pairs, minimum 3 participants.
 - Directional assignment allowlists (super-admin only): who a participant may give to and who may give to them. The draw obeys every restriction or refuses — no silent relaxation.
 - Two independent anonymous channels per participant (own Santa, own recipient) with replies, history, rate limiting (10 messages / 60 s).
-- Gift readiness marking, deadline reminders, automatic finish/cancel at the gift deadline.
+- Deadline reminders and automatic finish at the gift deadline.
 - Durable persistence: sessions, scheduler, and delivery queue (transactional outbox) survive restarts; failed deliveries are retried with backoff and visible to admins.
 - All user-visible strings live in `templates/` (hot-reloadable with `/reload_templates`).
 
@@ -46,7 +46,8 @@ stored in SQLite. The token is never logged.
 ## Deployment
 
 ```bash
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 docker compose logs -f santa
 ```
 
@@ -66,12 +67,24 @@ To override the bundled Russian texts, mount your own directory:
 ```
 
 Then run `/reload_templates` as an administrator (invalid files keep the
-previous set). No recompilation is needed.
+previous set). If using a bind mount, update the manifest and templates
+together before upgrading: `chat.history` now includes the input prompt
+and delivery status, and the keyboard has new navigation and timing keys.
 
 ## Commands
 
 Participants: `/start`, `/join`, `/leave`, `/wish`, `/my_wish`, `/recipient`,
-`/ask`, `/santa`, `/chats`, `/status`, `/ready`, `/cancel`, `/help`.
+`/ask`, `/santa`, `/chats`, `/status`, `/cancel`, `/help`.
+
+`/start` brings the working message to the bottom of the private chat.
+`/ask` opens the recipient thread, `/santa` opens the Santa thread, and
+`/chats` lets you pick one. Each opens on the latest page. The bot removes
+processed input after saving it and displaying the result. If Telegram
+refuses deletion, the original message stays in the chat.
+
+Outgoing messages are scheduled 15–30 minutes ahead. The sender can send
+immediately, add an hour or take an added hour back. Incoming messages
+appear in history only after Telegram accepts delivery.
 
 Administrators: `/admin`, `/create_game`, `/settings`, `/open_registration`,
 `/close_registration`, `/extend_registration`, `/users`, `/kick`, `/stats`,
@@ -86,8 +99,9 @@ Super-admins (in addition): `/superadmin`, `/assignment_rules`,
 - Backup: stop the service (`docker compose stop santa`), copy
   `/data/santa.db` together with `santa.db-wal`/`santa.db-shm` if present,
   then start again. Do not copy only the main file while WAL is active.
-- Upgrade: `docker compose up -d --build` — migrations run automatically on
-  startup; completed games and history are retained.
+- Upgrade: `docker compose pull` then `docker compose up -d`. Migrations run
+  automatically on startup. The participant panel upgrade adds a UI bookmark
+  table; keep the existing volume and continue the current draw.
 - **Privacy**: the database contains assignments, wishes, and anonymous
   messages in plain text. The operator can read them; never share backups
   publicly. Anonymity is against other participants, not against the server
