@@ -284,9 +284,10 @@ func (o *Outbox) editChatStatus(ctx context.Context, c claimRecord, templateID s
 	var src struct {
 		Text        string `json:"Text"`
 		PhotoFileID string `json:"PhotoFileID"`
+		ReplyToText string `json:"ReplyToText"`
 	}
 	_ = json.Unmarshal([]byte(c.payload), &src)
-	dto := map[string]any{"Text": src.Text, "HasPhoto": src.PhotoFileID != ""}
+	dto := map[string]any{"Text": src.Text, "HasPhoto": src.PhotoFileID != "", "ReplyToText": src.ReplyToText, "HasReplyTo": src.ReplyToText != ""}
 	dtoJSON, _ := json.Marshal(dto)
 	html, err := o.render(ctx, templateID, dtoJSON)
 	if err != nil {

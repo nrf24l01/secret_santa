@@ -109,12 +109,35 @@ func (h *Hub) callback(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return h.startChatCompose(ctx, tx, env, userID, false)
 	case data == "chat:to_santa":
 		return h.startChatCompose(ctx, tx, env, userID, true)
+	case data == "chat:history":
+		return h.showHistory(ctx, tx, env, userID)
 	case strings.HasPrefix(data, "chat:reply:"):
 		replyID := atoi64(strings.TrimPrefix(data, "chat:reply:"))
-		if err := h.sessions.SetTxf(ctx, tx, userID, sessionAwaitingChatReply, fmt.Sprint(replyID), 0); err != nil {
+		g, gerr := h.currentGame(ctx, tx)
+		if gerr != nil {
+			return nil
+		}
+		p, pfound := h.participant(ctx, tx, userID, g.ID)
+		if !pfound {
+			return nil
+		}
+		// Resolve the original message server-side: the actor must have
+		// received it, and it must belong to the current game.
+		var origText string
+		if err := tx.QueryRowContext(ctx, `
+			SELECT m.content FROM chat_messages m
+			JOIN assignments a ON a.id = m.assignment_id
+			JOIN games g ON g.id = a.game_id
+			WHERE m.id=? AND m.recipient_participant_id=? AND g.status='ACTIVE'`,
+			replyID, p.id).Scan(&origText); err != nil {
+			return h.RenderText(ctx, env.ChatID, "Сообщение больше не доступно для ответа.", nil)
+		}
+		if err := h.sessions.SetTxf(ctx, tx, userID, sessionAwaitingChatReply,
+			fmt.Sprintf("%d|0|%s", replyID, origText), 0); err != nil {
 			return err
 		}
-		return h.RenderText(ctx, env.ChatID, "Введите ответ:", replyKeyboard(h.bundle.Get(), "cancel"))
+		dto := messages.ChatComposeDTO{ReplyToText: origText, HasReplyTo: true}
+		return h.RenderPrompt(ctx, env.ChatID, userID, "chat.compose", dto, replyKeyboard(h.bundle.Get(), "chat_history", "cancel"))
 	case strings.HasPrefix(data, "adm:"):
 		if !isAdmin(h, env.From.ID) {
 			return nil

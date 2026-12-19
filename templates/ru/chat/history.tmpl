@@ -1,0 +1,4 @@
+Переписка
+
+{{ range .Messages }}{{ if eq .Direction "to" }}&gt; {{ else }}&lt; {{ end }}{{ if .Photo }}[изображение] {{ end }}{{ escape .Text }}
+{{ end }}

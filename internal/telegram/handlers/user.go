@@ -554,6 +554,8 @@ func (h *Hub) command(ctx context.Context, tx repository.DBTX, env Envelope, use
 		return h.startChatCompose(ctx, tx, env, userID, false)
 	case "/santa":
 		return h.startChatCompose(ctx, tx, env, userID, true)
+	case "/chats":
+		return h.showHistory(ctx, tx, env, userID)
 	case "/status":
 		return h.showStatus(ctx, tx, env, userID)
 	case "/help":
@@ -638,6 +640,7 @@ func activeKeyboard(b *messages.Bundle) telegram.InlineKeyboard {
 		{telegram.Button{Text: b.Button("recipient_wishes"), Data: "wish:recipient"}},
 		{telegram.Button{Text: b.Button("chat_recipient"), Data: "chat:to_recipient"}},
 		{telegram.Button{Text: b.Button("chat_santa"), Data: "chat:to_santa"}},
+		{telegram.Button{Text: b.Button("chat_history"), Data: "chat:history"}},
 		{telegram.Button{Text: b.Button("my_wishes"), Data: "btn:my_wishes"}},
 		{telegram.Button{Text: b.Button("edit_wishes"), Data: "wish:edit"}},
 	}

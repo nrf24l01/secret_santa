@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"santa/internal/domain"
@@ -231,29 +232,35 @@ func (h *Hub) startChatCompose(ctx context.Context, tx repository.DBTX, env Enve
 	if err := h.sessions.SetTxf(ctx, tx, userID, state, "0|0", g.ID); err != nil {
 		return err
 	}
-	return h.RenderPrompt(ctx, env.ChatID, userID, "chat.compose", dto, replyKeyboard(h.bundle.Get(), "cancel"))
+	return h.RenderPrompt(ctx, env.ChatID, userID, "chat.compose", dto, replyKeyboard(h.bundle.Get(), "chat_history", "cancel"))
 }
 
-// parseChatSessionPayload decodes "<replyID>|<promptMsgID>" (also accepts
-// the legacy bare reply-ID format).
-func parseChatSessionPayload(payload string) (replyID, promptMsgID int64) {
-	parts := strings.SplitN(payload, "|", 2)
+// parseChatSessionPayload decodes "<replyID>|<promptMsgID>|<replyText>"
+// (shorter legacy forms accepted; replyText may be empty).
+func parseChatSessionPayload(payload string) (replyID, promptMsgID int64, replyText string) {
+	parts := strings.SplitN(payload, "|", 3)
+	if len(parts) == 0 {
+		return 0, 0, ""
+	}
 	replyID = atoi64(parts[0])
-	if len(parts) == 2 {
+	if len(parts) >= 2 {
 		promptMsgID = atoi64(parts[1])
 	}
-	return replyID, promptMsgID
+	if len(parts) == 3 {
+		replyText = parts[2]
+	}
+	return replyID, promptMsgID, replyText
 }
 
 // editChatStatus buffers an in-place edit of the prompt message into the
 // given status template. When the prompt is unknown a fresh status message
 // is sent instead.
-func (h *Hub) editChatStatus(ctx context.Context, env Envelope, promptMsgID int64, text string, hasPhoto bool) error {
+func (h *Hub) editChatStatus(ctx context.Context, env Envelope, promptMsgID int64, text string, hasPhoto bool, replyText string) error {
 	b := h.bundle.Get()
 	if b == nil {
 		return nil
 	}
-	html, err := b.Render("chat.status_queued", messages.ChatStatusDTO{Text: text, HasPhoto: hasPhoto})
+	html, err := b.Render("chat.status_queued", messages.ChatStatusDTO{Text: text, HasPhoto: hasPhoto, ReplyToText: replyText, HasReplyTo: replyText != ""})
 	if err != nil {
 		return nil
 	}
@@ -282,7 +289,7 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 		return nil
 	}
 	sessionPayload := sess.Payload
-	_, promptMsgID := parseChatSessionPayload(sessionPayload)
+	_, promptMsgID, _ := parseChatSessionPayload(sessionPayload)
 	var replyTo *int64
 	target := chat.TargetRecipient
 	if toSanta {
@@ -298,7 +305,7 @@ func (h *Hub) sendChat(ctx context.Context, tx repository.DBTX, env Envelope, us
 	}
 	_ = msgID
 	_ = session.ClearTxf(ctx, tx, userID)
-	return h.editChatStatus(ctx, env, promptMsgID, text, env.PhotoFileID != "")
+	return h.editChatStatus(ctx, env, promptMsgID, text, env.PhotoFileID != "", "")
 }
 
 // sendChatReply consumes reply free text bound to a message reference.
@@ -317,7 +324,7 @@ func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelop
 	if serr != nil {
 		return nil
 	}
-	replyID, promptMsgID := parseChatSessionPayload(sess.Payload)
+	replyID, promptMsgID, replyText := parseChatSessionPayload(sess.Payload)
 	if replyID == 0 {
 		return nil
 	}
@@ -329,7 +336,33 @@ func (h *Hub) sendChatReply(ctx context.Context, tx repository.DBTX, env Envelop
 		return h.RenderText(ctx, env.ChatID, escapeErr(err.Error()), nil)
 	}
 	_ = session.ClearTxf(ctx, tx, userID)
-	return h.editChatStatus(ctx, env, promptMsgID, text, env.PhotoFileID != "")
+	return h.editChatStatus(ctx, env, promptMsgID, text, env.PhotoFileID != "", replyText)
+}
+
+// showHistory renders the conversation history (both channels, sorted).
+func (h *Hub) showHistory(ctx context.Context, tx repository.DBTX, env Envelope, userID int64) error {
+	g, err := h.currentGame(ctx, tx)
+	if err != nil {
+		return nil
+	}
+	p, found := h.participant(ctx, tx, userID, g.ID)
+	if !found {
+		return nil
+	}
+	fromSanta, _ := h.chatSvc.History(ctx, tx, p.id, chat.SideFromSanta)
+	toRecipient, _ := h.chatSvc.History(ctx, tx, p.id, chat.SideToRecipient)
+	all := append(fromSanta, toRecipient...)
+	sort.Slice(all, func(i, j int) bool { return all[i].ID < all[j].ID })
+	dto := messages.ChatHistoryDTO{Messages: historyDTO(all)}
+	return h.Render(ctx, env.ChatID, "chat.history", dto, replyKeyboard(h.bundle.Get(), "main_menu"))
+}
+
+func historyDTO(items []chat.HistoryItem) []messages.ChatHistoryItem {
+	out := make([]messages.ChatHistoryItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, messages.ChatHistoryItem{Direction: it.Direction, Text: it.Text, Photo: it.PhotoFileID != ""})
+	}
+	return out
 }
 
 // showStatus renders game status for participants.

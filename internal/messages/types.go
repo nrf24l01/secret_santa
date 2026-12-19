@@ -82,17 +82,35 @@ type WishlistResyncDTO struct {
 	Wishes        string
 }
 
-// ChatComposeDTO prompts for an outgoing anonymous message.
+// ChatComposeDTO prompts for an outgoing anonymous message. ReplyToText
+// quotes the message being answered (reply flow).
 type ChatComposeDTO struct {
 	RecipientName string
 	ToSanta       bool
+	ReplyToText   string
+	HasReplyTo    bool
+}
+
+// ChatHistoryDTO renders the conversation history.
+type ChatHistoryDTO struct {
+	Messages []ChatHistoryItem
+}
+
+// ChatHistoryItem is one rendered history entry.
+type ChatHistoryItem struct {
+	Direction string // "to" or "from"
+	Text      string
+	Photo     bool
 }
 
 // ChatStatusDTO is the sender's editable status line. It echoes the
-// outgoing message text and marks an attached image.
+// outgoing message text, marks an attached image, and names the question
+// being answered (for replies).
 type ChatStatusDTO struct {
-	Text     string
-	HasPhoto bool
+	Text        string
+	HasPhoto    bool
+	ReplyToText string
+	HasReplyTo  bool
 }
 
 // ChatIncomingDTO renders an incoming anonymous message. The sender DTO

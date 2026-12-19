@@ -6,6 +6,7 @@ buttons:
   chat_recipient: "Написать получателю"
   chat_santa: "Написать Тайному Санте"
   chat_reply: "Ответить"
+  chat_history: "Переписки"
   my_wishes: "Мои пожелания"
   edit_wishes: "Изменить пожелания"
   recipient_wishes: "Пожелания получателя"
@@ -68,6 +69,7 @@ templates:
   wishlist.removed: ru/wishlist/removed.tmpl
   wishlist.resync: ru/wishlist/resync.tmpl
   chat.compose: ru/chat/compose.tmpl
+  chat.history: ru/chat/history.tmpl
   util.date: ru/util/date.tmpl
   admin.participant_joined: ru/admin/participant_joined.tmpl
   admin.draw_result: ru/admin/draw_result.tmpl

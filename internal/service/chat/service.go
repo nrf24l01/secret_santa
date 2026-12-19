@@ -149,6 +149,22 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 		assignmentID, senderParticipantID, counterpartID, counterpartID, senderParticipantID).Scan(&n); err != nil || n == 0 {
 		return 0, fmt.Errorf("chat: conversation endpoints mismatch")
 	}
+	// Resolved original text for replies (echoed in the sender's status
+	// line: "we are answering this question").
+	replyText := ""
+	if replyTo != nil {
+		var hasPhoto string
+		if err := tx.QueryRowContext(ctx, `SELECT content, COALESCE(photo_file_id,'') FROM chat_messages WHERE id=?`, *replyTo).Scan(&replyText, &hasPhoto); err != nil {
+			return 0, fmt.Errorf("chat: reply reference is not available to you")
+		}
+		if hasPhoto != "" {
+			replyText = strings.TrimSpace(replyText)
+			if replyText == "" {
+				replyText = "[изображение]"
+			}
+		}
+	}
+
 	// Persist message and delivery event atomically.
 	now := s.clk.Now().UnixMilli()
 	res, err := tx.ExecContext(ctx, `
@@ -178,6 +194,9 @@ func (s *Service) Send(ctx context.Context, tx repository.DBTX, senderParticipan
 	if giverOfCounterpart == senderParticipantID {
 		templateID = "chat.incoming_from_santa"
 		payload = map[string]any{"Text": text, "PhotoFileID": photoFileID}
+	}
+	if replyTo != nil {
+		payload["ReplyToText"] = replyText
 	}
 	var counterpartChat int64
 	if err := tx.QueryRowContext(ctx, `
